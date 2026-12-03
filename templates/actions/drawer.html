@@ -14,6 +14,9 @@
     · Quelle: <a href="{{ source_ref_href }}" class="code-pill">{{ source_ref_label }}</a>
     {% endif %}
   </p>
+  <div class="form-actions" style="margin-top: 0.6rem;">
+    <button type="button" class="btn btn-sm" data-copy-markdown="[{{ reference_code }}: {{ title.replace("[", "\\[").replace("]", "\\]") }}](/actions?q={{ reference_code }})">Markdown-Link kopieren</button>
+  </div>
 </div>
 
 <div class="drawer-section">

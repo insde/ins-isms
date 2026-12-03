@@ -930,3 +930,95 @@ async fn create_document_multipart_accepts_form_csrf_and_rejects_missing_or_inva
         .unwrap();
     assert_eq!(invalid_resp.status(), StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn document_view_and_drawer_render_markdown_copy_attributes_with_escaped_brackets(
+    pool: PgPool,
+) {
+    let cfg = test_config();
+    let state = test_state(pool.clone(), cfg.clone());
+    seed_initial_data(&pool, &cfg).await.unwrap();
+    let app = build_router(state);
+
+    let (iso_id, iso_cookie, _) =
+        create_user_with_session(&pool, &cfg, "isb-mdcopy@example.com", Role::Iso, None).await;
+
+    let level_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM classification_levels ORDER BY rank ASC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let doc_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO documents (doc_code, title, doc_type, source_type, classification_level_id, owner_user_id)
+        VALUES ('RBK-900', 'Systemhärtung [Produktion]', 'runbook', 'markdown_editor', $1, $2)
+        RETURNING id
+        "#,
+    )
+    .bind(level_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let _version_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO document_versions (document_id, version_number, status, content_markdown, author_id)
+        VALUES ($1, '1.0', 'approved', E'<a id="systemhaertung"></a>\n## 3. Verbindliche Systemhärtung\n\nVorgaben für example.com.', $2)
+        RETURNING id
+        "#,
+    )
+    .bind(doc_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let expected_attr = format!(
+        r#"data-copy-markdown="[RBK-900: Systemhärtung \[Produktion\]](/documents/{doc_id})""#
+    );
+
+    let view_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(view_resp.status(), StatusCode::OK);
+    let view_html = String::from_utf8(
+        to_bytes(view_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(view_html.contains(&expected_attr));
+    assert!(view_html.contains(r#"data-doc-code="RBK-900""#));
+    assert!(view_html.contains(&format!(r#"data-doc-url="/documents/{doc_id}""#)));
+
+    let drawer_resp = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}/drawer"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(drawer_resp.status(), StatusCode::OK);
+    let drawer_html = String::from_utf8(
+        to_bytes(drawer_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(drawer_html.contains(&expected_attr));
+}

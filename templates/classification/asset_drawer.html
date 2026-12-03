@@ -39,8 +39,8 @@
   {% endif %}
 </div>
 
-{% if can_edit || can_delete %}
 <div class="drawer-section form-actions">
+  <button type="button" class="btn" data-copy-markdown="[{{ asset.name.replace("[", "\\[").replace("]", "\\]") }}](/classification/assets/{{ asset.id }})">Markdown-Link kopieren</button>
   {% if can_edit %}
   <button type="button" class="btn btn-primary" hx-get="/classification/assets/{{ asset.id }}/edit" hx-target="#drawer-body">
     Bearbeiten
@@ -57,4 +57,3 @@
   </button>
   {% endif %}
 </div>
-{% endif %}

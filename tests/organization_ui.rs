@@ -628,3 +628,52 @@ async fn organization_profile_links_scope_document_and_saves_short_scope(pool: P
     assert!(form_after_html.contains("Ausführliches Scope-Dokument öffnen"));
     assert!(form_after_html.contains(&format!("/documents/{scope_doc_id}")));
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn system_asset_detail_renders_markdown_copy_link_even_for_auditor(pool: PgPool) {
+    let cfg = test_config();
+    seed_initial_data(&pool, &cfg).await.unwrap();
+    let app = build_router(test_state(pool.clone(), cfg.clone()));
+
+    let (_, auditor_cookie, _) = create_user_with_session(
+        &pool,
+        &cfg,
+        "auditor-mdcopy@example.com",
+        Role::Auditor,
+        None,
+    )
+    .await;
+
+    let asset_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO system_assets (asset_code, name, asset_type, criticality)
+        VALUES ('AST-900', 'Core-Switch [RZ1]', 'network', 'high')
+        RETURNING id
+        "#,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let detail_resp = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/organization/assets/{asset_id}"))
+                .header(header::COOKIE, &auditor_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(detail_resp.status(), StatusCode::OK);
+    let detail_html = String::from_utf8(
+        to_bytes(detail_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(detail_html.contains(&format!(
+        r#"data-copy-markdown="[AST-900: Core-Switch \[RZ1\]](/organization/assets/{asset_id})""#
+    )));
+}

@@ -10,6 +10,9 @@
   {% if !audit_question.is_empty() %}
   <p class="muted"><strong>Audit-Leitfrage:</strong> {{ audit_question }}</p>
   {% endif %}
+  <div class="form-actions" style="margin-top: 0.6rem;">
+    <button type="button" class="btn btn-sm" data-copy-markdown="[{{ control_code }}: {{ title.replace("[", "\\[").replace("]", "\\]") }}](/soa?framework={{ framework_code }}&amp;q={{ control_code }})">Markdown-Link kopieren</button>
+  </div>
 </div>
 
 <div class="drawer-section">

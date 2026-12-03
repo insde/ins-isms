@@ -32,4 +32,5 @@
 
 <div class="form-actions" style="margin-top: 1rem;">
   <a class="btn btn-primary" href="/incidents/{{ id }}">Einsatz-Timeline &amp; Details öffnen</a>
+  <button type="button" class="btn" data-copy-markdown="[{{ reference_code }}: {{ title.replace("[", "\\[").replace("]", "\\]") }}](/incidents/{{ id }})">Markdown-Link kopieren</button>
 </div>
