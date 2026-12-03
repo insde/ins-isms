@@ -11,6 +11,7 @@
   </div>
   <div class="toolbar-group">
     <a class="btn" href="/documents">Alle Dokumente</a>
+    <button type="button" class="btn" data-copy-markdown="[{{ doc_code }}: {{ title.replace("[", "\\[").replace("]", "\\]") }}](/documents/{{ doc_id }})">Markdown-Link kopieren</button>
     <a class="btn" href="/documents/{{ doc_id }}/versions/{{ selected_version_id }}/export.pdf">ISO-7.5-PDF</a>
     {% if can_edit && (selected_status_str == "draft" || selected_status_str == "in_review") %}
     <a class="btn btn-primary" href="/documents/{{ doc_id }}/versions/{{ selected_version_id }}/edit">Bearbeiten</a>
@@ -64,7 +65,7 @@
         </ul>
       </nav>
       {% endif %}
-      <article class="markdown-body">
+      <article class="markdown-body" data-doc-code="{{ doc_code }}" data-doc-url="/documents/{{ doc_id }}">
         {{ rendered_html|safe }}
       </article>
     {% else if source_type_str == "uploaded_file" %}

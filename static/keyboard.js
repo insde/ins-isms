@@ -37,7 +37,112 @@
     if (paletteInput) { paletteInput.value = ""; paletteInput.focus(); }
   };
 
+  const copyToClipboard = async (text) => {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fallback für HTTP/localhost
+      }
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  };
+
+  const showCopyFeedback = (btn) => {
+    if (!btn.dataset.copyOriginalText) {
+      btn.dataset.copyOriginalText = btn.textContent || "";
+    }
+    if (btn._copyTimer) clearTimeout(btn._copyTimer);
+    btn.textContent = "Kopiert ✓";
+    btn.classList.add("is-copied");
+    btn._copyTimer = setTimeout(() => {
+      btn.textContent = btn.dataset.copyOriginalText || "";
+      btn.classList.remove("is-copied");
+      delete btn._copyTimer;
+    }, 1800);
+  };
+
+  const escapeMarkdownLinkText = (text) =>
+    text.replace(/\[/g, "\\[").replace(/\]/g, "\\]");
+
+  const resolveHeadingAnchorId = (heading) => {
+    if (heading.id) return heading.id;
+    const innerAnchor = heading.querySelector("a[id]");
+    if (innerAnchor?.id) return innerAnchor.id;
+    const prev = heading.previousElementSibling;
+    if (!prev) return "";
+    if (prev.matches?.("a[id]") && prev.id) return prev.id;
+    if (
+      prev.tagName === "P" &&
+      prev.children.length === 1 &&
+      prev.firstElementChild?.matches?.("a[id]") &&
+      prev.textContent.trim() === ""
+    ) {
+      return prev.firstElementChild.id || "";
+    }
+    return "";
+  };
+
+  const enhanceMarkdownHeadingAnchors = (root = document) => {
+    const articles = root.querySelectorAll?.(".markdown-body[data-doc-url]") || [];
+    for (const article of articles) {
+      const docUrl = article.getAttribute("data-doc-url") || "";
+      const docCode = (article.getAttribute("data-doc-code") || "").trim();
+      if (!docUrl) continue;
+
+      const headings = article.querySelectorAll("h1, h2, h3, h4");
+      for (const heading of headings) {
+        if (heading.querySelector(".heading-anchor-copy")) continue;
+        const anchorId = resolveHeadingAnchorId(heading);
+        if (!anchorId) continue;
+
+        const titleText = (heading.textContent || "").replace(/\s+/g, " ").trim();
+        if (!titleText) continue;
+
+        const label = docCode ? `${docCode} · ${titleText}` : titleText;
+        const mdLink = `[${escapeMarkdownLinkText(label)}](${docUrl}#${anchorId})`;
+
+        heading.classList.add("has-anchor-copy");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "heading-anchor-copy";
+        btn.textContent = "#";
+        btn.setAttribute("data-copy-markdown", mdLink);
+        btn.setAttribute("aria-label", `Markdown-Link zu „${titleText}“ kopieren`);
+        btn.setAttribute("title", "Markdown-Link zu diesem Abschnitt kopieren");
+        heading.appendChild(btn);
+      }
+    }
+  };
+
   document.addEventListener("click", (e) => {
+    const copyBtn = e.target.closest?.("[data-copy-markdown]");
+    if (copyBtn) {
+      e.preventDefault();
+      const md = copyBtn.getAttribute("data-copy-markdown") || "";
+      if (!md) return;
+      copyToClipboard(md).then((ok) => {
+        if (ok) showCopyFeedback(copyBtn);
+      });
+      return;
+    }
+
     const row = e.target.closest?.("tr.selectable-row");
     if (!row || e.target.closest("a, button, input, select, form")) return;
     const idx = rows().indexOf(row);
@@ -71,6 +176,7 @@
   document.body.addEventListener("htmx:afterSwap", (e) => {
     if (e.detail?.target?.id === "drawer-body") { drawer?.classList.add("open"); backdrop?.classList.add("open"); }
     if (rows().length && !document.querySelector("tr.selectable-row.is-selected")) selectRow(0);
+    enhanceMarkdownHeadingAnchors(e.detail?.target || document);
   });
 
   document.body.addEventListener("showToast", (e) => {
@@ -129,5 +235,6 @@
     form.prepend(input);
   });
 
+  enhanceMarkdownHeadingAnchors(document);
   if (rows().length) selectRow(0);
 })();

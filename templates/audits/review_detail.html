@@ -12,6 +12,7 @@
   </div>
   <div class="toolbar-group">
     <a class="btn btn-sm" href="/management-reviews">Zurück zur Übersicht</a>
+    <button type="button" class="btn btn-sm" data-copy-markdown="[Management-Bewertung · {{ period_label.replace("[", "\\[").replace("]", "\\]") }}](/management-reviews/{{ id }})">Markdown-Link kopieren</button>
     <a class="btn btn-sm" href="/management-reviews/{{ id }}/export.pdf">Protokoll als PDF</a>
     {% if can_manage && !is_approved %}
     <form method="post" action="/management-reviews/{{ id }}/refresh-kpis" hx-post="/management-reviews/{{ id }}/refresh-kpis" class="inline-form">

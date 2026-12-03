@@ -13,6 +13,7 @@
   </div>
   <div class="toolbar-group">
     <a class="btn btn-sm" href="/incidents">Zurück zum Register</a>
+    <button type="button" class="btn btn-sm" data-copy-markdown="[{{ reference_code }}: {{ title.replace("[", "\\[").replace("]", "\\]") }}](/incidents/{{ id }})">Markdown-Link kopieren</button>
     {% if can_edit %}
     <form method="post" action="/incidents/{{ id }}/capa" hx-post="/incidents/{{ id }}/capa" class="inline-form">
       <button type="submit" class="btn btn-sm btn-primary">+ One-Click-CAPA</button>

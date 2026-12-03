@@ -46,4 +46,5 @@
 
 <div class="form-actions" style="margin-top: 1rem;">
   <a class="btn btn-primary" href="/audits/{{ id }}">Audit &amp; Findings öffnen</a>
+  <button type="button" class="btn" data-copy-markdown="[{{ audit_code }}: {{ title.replace("[", "\\[").replace("]", "\\]") }}](/audits/{{ id }})">Markdown-Link kopieren</button>
 </div>
