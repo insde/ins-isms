@@ -81,6 +81,7 @@
 
       {% if can_manage %}
       <form method="post" action="/audits/{{ id }}/report" enctype="multipart/form-data" class="form-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="form-field">
           <label class="label" for="aud-rep-file">Neuen PDF-Bericht hochladen</label>
           <input id="aud-rep-file" name="report_file" type="file" accept="application/pdf" class="input" required>

@@ -95,5 +95,39 @@
     localStorage.setItem("ins-isms-theme", next);
     applyTheme(next);
   });
+  const readBodyCsrfToken = () => {
+    const raw = document.body?.getAttribute("hx-headers");
+    if (!raw) return "";
+    try {
+      const parsed = JSON.parse(raw);
+      return typeof parsed?.["X-CSRF-Token"] === "string" ? parsed["X-CSRF-Token"] : "";
+    } catch {
+      return "";
+    }
+  };
+
+  // Native POST-Formulare (inkl. multipart/form-data) erhalten vor dem Absenden das Session-CSRF-Token,
+  // sofern nicht bereits ein serverseitig gerendertes Token-Feld vorhanden ist.
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if ((form.method || "").toLowerCase() !== "post") return;
+
+    const token = readBodyCsrfToken();
+    if (!token) return;
+
+    const existing = form.querySelector('input[name="csrf_token"], input[name="_csrf"]');
+    if (existing) {
+      if (!existing.value) existing.value = token;
+      return;
+    }
+
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = "csrf_token";
+    input.value = token;
+    form.prepend(input);
+  });
+
   if (rows().length) selectRow(0);
 })();

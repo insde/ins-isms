@@ -1,6 +1,6 @@
 use axum::{
     body::{Body, to_bytes},
-    extract::{Request, State},
+    extract::{FromRequest, Multipart, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -104,13 +104,17 @@ pub async fn csrf_middleware(State(state): State<AppState>, req: Request, next: 
         return AppError::Forbidden("Ungültiges CSRF-Token.".into()).into_response();
     }
 
-    let is_form = req
+    let content_type = req
         .headers()
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.starts_with("application/x-www-form-urlencoded"));
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
 
-    if is_form {
+    let is_form = content_type.starts_with("application/x-www-form-urlencoded");
+    let is_multipart = content_type.starts_with("multipart/form-data");
+
+    if is_form || is_multipart {
         let (parts, body) = req.into_parts();
         let bytes = match to_bytes(body, state.config.max_upload_bytes).await {
             Ok(b) => b,
@@ -119,9 +123,26 @@ pub async fn csrf_middleware(State(state): State<AppState>, req: Request, next: 
             }
         };
 
-        let form_csrf = url::form_urlencoded::parse(&bytes)
-            .find(|(k, _)| k == "_csrf")
-            .map(|(_, v)| v.into_owned());
+        let form_csrf = if is_form {
+            url::form_urlencoded::parse(&bytes)
+                .find(|(k, _)| k == "_csrf" || k == "csrf_token")
+                .map(|(_, v)| v.into_owned())
+        } else {
+            let mut mp_req = Request::new(Body::from(bytes.clone()));
+            *mp_req.headers_mut() = parts.headers.clone();
+            let Ok(mut mp) = Multipart::from_request(mp_req, &state).await else {
+                return AppError::Forbidden("Fehlendes oder ungültiges CSRF-Token.".into())
+                    .into_response();
+            };
+            let mut found = None;
+            while let Ok(Some(field)) = mp.next_field().await {
+                if matches!(field.name(), Some("csrf_token" | "_csrf")) {
+                    found = field.text().await.ok();
+                    break;
+                }
+            }
+            found
+        };
 
         if let Some(tok) = form_csrf
             && constant_time_eq(&tok, &expected_token)

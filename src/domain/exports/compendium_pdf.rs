@@ -87,7 +87,7 @@ pub async fn audit_compendium_pdf_handler(
 
     let org_row = sqlx::query(
         r#"
-        SELECT company_name, scope_statement, target_frameworks
+        SELECT company_name, scope_statement, target_frameworks, scope_document_id
         FROM organization_profile
         WHERE id = 1
         "#,
@@ -95,7 +95,7 @@ pub async fn audit_compendium_pdf_handler(
     .fetch_optional(&state.pool)
     .await?;
 
-    let (company_name, scope_statement, target_frameworks) = match org_row {
+    let (company_name, scope_statement, target_frameworks, scope_document_id) = match org_row {
         Some(r) => {
             let tf_val: serde_json::Value = r.get("target_frameworks");
             let tf_str = match tf_val {
@@ -111,12 +111,14 @@ pub async fn audit_compendium_pdf_handler(
                 r.get::<String, _>("company_name"),
                 r.get::<String, _>("scope_statement"),
                 tf_str,
+                r.get::<Option<Uuid>, _>("scope_document_id"),
             )
         }
         None => (
             "Meine Organisation".to_string(),
             "Nicht definiert".to_string(),
             "ISO/IEC 27001:2022".to_string(),
+            None,
         ),
     };
 
@@ -396,11 +398,23 @@ pub async fn audit_compendium_pdf_handler(
     let mut full_body = String::new();
     full_body.push_str("= 1. Organisationsprofil & Geltungsbereich (Scope)\n\n");
     full_body.push_str(&format!(
-        "- *Organisation:* {}\n- *Ziel-Regelwerke:* {}\n\n*Geltungsbereich:* {}\n\n",
+        "- *Organisation:* {}\n- *Ziel-Regelwerke:* {}\n\n*Zertifikats-Scope (Kurzfassung):* {}\n\n",
         escape_typst(&company_name),
         escape_typst(&target_frameworks),
         escape_typst(&scope_statement)
     ));
+    if let Some(scope_doc_id) = scope_document_id
+        && let Some(scope_doc) = approved_docs.iter().find(|d| d.id == scope_doc_id)
+        && let Some((_, doc_label)) = doc_label_by_id.get(&scope_doc_id)
+        && emitted_labels.contains(doc_label)
+    {
+        full_body.push_str(&format!(
+            "*Ausführliches Scope-Dokument:* #link(<{doc_label}>)[#underline[{} – {} (v{})]]\n\n",
+            escape_typst(&scope_doc.doc_code),
+            escape_typst(&scope_doc.title),
+            escape_typst(&scope_doc.version_number)
+        ));
+    }
     if !unit_rows.is_empty() {
         full_body.push_str("== Organisationseinheiten\n\n");
         for u in &unit_rows {

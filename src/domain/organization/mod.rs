@@ -24,6 +24,9 @@ use crate::{
 struct DashboardTemplate {
     company_name: String,
     scope_statement: String,
+    scope_document_id: String,
+    scope_document_label: String,
+    scope_document_visible: bool,
     user_name: String,
     user_role_label: &'static str,
     asset_count: i64,
@@ -52,17 +55,59 @@ pub async fn dashboard_handler(
     user: CurrentUser,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
-    let profile_row =
-        sqlx::query("SELECT company_name, scope_statement FROM organization_profile WHERE id = 1")
-            .fetch_optional(&state.pool)
-            .await?;
+    let profile_row = sqlx::query(
+        r#"
+        SELECT
+            op.company_name,
+            op.scope_statement,
+            op.scope_document_id,
+            COALESCE(d.doc_code, '') AS scope_doc_code,
+            COALESCE(d.title, '') AS scope_doc_title,
+            EXISTS (
+                SELECT 1 FROM document_versions dv
+                WHERE dv.document_id = op.scope_document_id AND dv.status = 'approved'
+            ) AS scope_doc_approved
+        FROM organization_profile op
+        LEFT JOIN documents d ON d.id = op.scope_document_id
+        WHERE op.id = 1
+        "#,
+    )
+    .fetch_optional(&state.pool)
+    .await?;
 
-    let (company_name, scope_statement) = match profile_row {
-        Some(r) => (
-            r.try_get::<String, _>("company_name")?,
-            r.try_get::<String, _>("scope_statement")?,
+    let is_restricted_viewer = matches!(user.role, Role::Auditor | Role::Employee);
+    let (
+        company_name,
+        scope_statement,
+        scope_document_id,
+        scope_document_label,
+        scope_document_visible,
+    ) = match profile_row {
+        Some(r) => {
+            let doc_id: Option<uuid::Uuid> = r.try_get("scope_document_id")?;
+            let doc_code: String = r.try_get("scope_doc_code")?;
+            let doc_title: String = r.try_get("scope_doc_title")?;
+            let doc_approved: bool = r.try_get("scope_doc_approved")?;
+            let doc_label = if doc_id.is_some() && !doc_code.is_empty() {
+                format!("{doc_code} · {doc_title}")
+            } else {
+                String::new()
+            };
+            (
+                r.try_get::<String, _>("company_name")?,
+                r.try_get::<String, _>("scope_statement")?,
+                doc_id.map(|id| id.to_string()).unwrap_or_default(),
+                doc_label,
+                doc_id.is_some() && (doc_approved || !is_restricted_viewer),
+            )
+        }
+        None => (
+            "Meine Organisation".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            false,
         ),
-        None => ("Meine Organisation".to_string(), String::new()),
     };
 
     let asset_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM system_assets")
@@ -158,6 +203,9 @@ pub async fn dashboard_handler(
         &DashboardTemplate {
             company_name,
             scope_statement,
+            scope_document_id,
+            scope_document_label,
+            scope_document_visible,
             user_name: user.full_name.clone(),
             user_role_label: role_label(user.role),
             asset_count,

@@ -545,3 +545,110 @@ async fn full_backup_json_and_export_rbac_enforced(pool: PgPool) {
     assert!(hub_html.contains("/exports/audit-compendium.pdf"));
     assert!(hub_html.contains("/exports/full-backup.json"));
 }
+
+#[sqlx::test]
+async fn scope_document_included_in_auditor_zip_compendium_and_full_backup(pool: PgPool) {
+    let seed_tmp = create_export_seed_dir();
+    let mut cfg_val = (*test_config()).clone();
+    cfg_val.seed_dir = seed_tmp.path().to_path_buf();
+    let cfg = Arc::new(cfg_val);
+    let (admin_id, admin_cookie) =
+        create_user_with_session(&pool, &cfg, "admin-scp-exp@example.com", Role::Admin).await;
+    seed_initial_data(&pool, &cfg).await.unwrap();
+    let state = test_state(pool.clone(), cfg.clone());
+    let app = build_router(state);
+
+    let level_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM classification_levels WHERE code = 'C2'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let scope_doc_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO documents (doc_code, title, doc_type, source_type, classification_level_id, owner_user_id)
+        VALUES ('SCP-001', 'Ausführlicher ISMS-Scope', 'scope', 'markdown_editor', $1, $2)
+        RETURNING id
+        "#,
+    )
+    .bind(level_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        r#"
+        INSERT INTO document_versions (
+            document_id, version_number, status, content_markdown,
+            change_summary, author_id, approved_by_id, approved_at
+        )
+        VALUES (
+            $1, '1.0', 'approved',
+            '# Geltungsbereich (Scope) des ISMS\n\n<a id="zweck"></a>\n## 1. Zweck und Geltungsbereich\nBetrieb von example.com.\n',
+            'Erstfreigabe', $2, $2, NOW()
+        )
+        "#,
+    )
+    .bind(scope_doc_id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "UPDATE organization_profile SET scope_statement = 'Kurz-Scope example.com', scope_document_id = $1 WHERE id = 1",
+    )
+    .bind(scope_doc_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let zip_resp = app
+        .clone()
+        .oneshot(get_req("/exports/auditor-package.zip", &admin_cookie))
+        .await
+        .unwrap();
+    assert_eq!(zip_resp.status(), StatusCode::OK);
+    let zip_bytes = to_bytes(zip_resp.into_body(), 64 * 1024 * 1024)
+        .await
+        .unwrap();
+    let mut archive = ZipArchive::new(Cursor::new(zip_bytes)).unwrap();
+    assert!(
+        archive
+            .by_name("03_Richtlinien_Freigegeben/SCP-001_v1.0.pdf")
+            .is_ok()
+    );
+
+    let pdf_resp = app
+        .clone()
+        .oneshot(get_req("/exports/audit-compendium.pdf", &admin_cookie))
+        .await
+        .unwrap();
+    assert_eq!(pdf_resp.status(), StatusCode::OK);
+    let pdf_bytes = to_bytes(pdf_resp.into_body(), 32 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(pdf_bytes.starts_with(b"%PDF-"));
+
+    let json_resp = app
+        .oneshot(get_req("/exports/full-backup.json", &admin_cookie))
+        .await
+        .unwrap();
+    assert_eq!(json_resp.status(), StatusCode::OK);
+    let json_bytes = to_bytes(json_resp.into_body(), 32 * 1024 * 1024)
+        .await
+        .unwrap();
+    let backup: Value = serde_json::from_slice(&json_bytes).unwrap();
+    assert_eq!(
+        backup["organization_profile"][0]["scope_document_id"],
+        scope_doc_id.to_string()
+    );
+    assert!(
+        backup["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["doc_code"] == "SCP-001" && d["doc_type"] == "scope")
+    );
+}

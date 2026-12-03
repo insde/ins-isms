@@ -10,6 +10,7 @@
 
 <section class="card">
   <form method="post" action="/documents" enctype="multipart/form-data" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="form-row">
       <label class="form-label" for="doc_code">Dokument-Code *</label>
       <input class="input" id="doc_code" name="doc_code" required maxlength="32" placeholder="z. B. POL-005 oder SOP-010">
@@ -21,12 +22,13 @@
     <div class="form-row">
       <label class="form-label" for="doc_type">Dokumenttyp *</label>
       <select class="select" id="doc_type" name="doc_type" required>
-        <option value="policy">Richtlinie (Policy)</option>
-        <option value="guideline">Leitlinie</option>
-        <option value="sop">Verfahrensanweisung (SOP)</option>
-        <option value="record">Nachweis / Protokoll</option>
-        <option value="template">Vorlage</option>
-        <option value="runbook">Runbook</option>
+        <option value="policy" {% if selected_doc_type == "policy" %}selected{% endif %}>Richtlinie (Policy)</option>
+        <option value="scope" {% if selected_doc_type == "scope" %}selected{% endif %}>Geltungsbereich (Scope)</option>
+        <option value="guideline" {% if selected_doc_type == "guideline" %}selected{% endif %}>Leitlinie</option>
+        <option value="sop" {% if selected_doc_type == "sop" %}selected{% endif %}>Verfahrensanweisung (SOP)</option>
+        <option value="record" {% if selected_doc_type == "record" %}selected{% endif %}>Nachweis / Protokoll</option>
+        <option value="template" {% if selected_doc_type == "template" %}selected{% endif %}>Vorlage</option>
+        <option value="runbook" {% if selected_doc_type == "runbook" %}selected{% endif %}>Runbook</option>
       </select>
     </div>
     <div class="form-row">
@@ -75,7 +77,7 @@
     </div>
     <div class="form-row form-row-full">
       <label class="form-label" for="content_markdown">Markdown-Inhalt (bei Quelltyp Markdown-Editor)</label>
-      <textarea class="textarea textarea-lg textarea-code" id="content_markdown" name="content_markdown" placeholder="# Titel&#10;&#10;&lt;a id=&quot;zielsetzung&quot;&gt;&lt;/a&gt;&#10;## 1. Zielsetzung"></textarea>
+      <textarea class="textarea textarea-lg textarea-code" id="content_markdown" name="content_markdown" placeholder="# Titel&#10;&#10;&lt;a id=&quot;zielsetzung&quot;&gt;&lt;/a&gt;&#10;## 1. Zielsetzung">{{ initial_content_markdown }}</textarea>
     </div>
     <div class="form-row">
       <label class="form-label" for="external_url">Externe URL (bei Quelltyp Externer Link)</label>

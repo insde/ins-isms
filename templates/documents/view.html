@@ -2,6 +2,7 @@
   <div>
     <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.25rem;">
       <span class="code-pill">{{ doc_code }}</span>
+      <span class="badge {{ doc_type_badge_css }}">{{ doc_type_label }}</span>
       <span class="badge {{ badge_css_class }}">{{ level_code }}</span>
       <span class="badge {{ selected_status_css }}">v{{ selected_version_number }} · {{ selected_status_label }}</span>
     </div>

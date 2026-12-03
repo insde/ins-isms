@@ -522,3 +522,411 @@ async fn acknowledgment_audit_log_and_url_scheme_validation_work(pool: PgPool) {
     .unwrap();
     assert_eq!(ack_audit, 1);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn scope_document_prefill_creation_versioning_approval_and_rbac(pool: PgPool) {
+    let cfg = test_config();
+    seed_initial_data(&pool, &cfg).await.unwrap();
+    let app = build_router(test_state(pool.clone(), cfg.clone()));
+
+    let (_iso_id, iso_cookie, iso_csrf) =
+        create_user_with_session(&pool, &cfg, "iso-scope@example.com", Role::Iso, None).await;
+    let (_aud_id, aud_cookie, _) = create_user_with_session(
+        &pool,
+        &cfg,
+        "auditor-scope@example.com",
+        Role::Auditor,
+        None,
+    )
+    .await;
+    let (_emp_id, emp_cookie, emp_csrf) =
+        create_user_with_session(&pool, &cfg, "emp-scope@example.com", Role::Employee, None).await;
+
+    // 1. Vorbefüllung bei GET /documents/new?doc_type=scope prüfen
+    let new_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/documents/new?doc_type=scope")
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(new_resp.status(), StatusCode::OK);
+    let new_html = String::from_utf8(
+        to_bytes(new_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(new_html.contains(r#"<option value="scope" selected>"#));
+    assert!(new_html.contains("# Geltungsbereich (Scope) des ISMS"));
+    assert!(new_html.contains("## 1. Zweck und Geltungsbereich"));
+    assert!(
+        new_html.contains(
+            "## 6. Schnittstellen, Abhängigkeiten und Abgrenzung (Shared Responsibility)"
+        )
+    );
+    assert!(new_html.contains("## 7. Ausschlüsse"));
+    assert!(new_html.contains("example.com"));
+
+    // 2. Employee darf kein Scope-Dokument anlegen
+    let level_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM classification_levels WHERE code = 'C2'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let emp_create = app
+        .clone()
+        .oneshot(post_form(
+            "/documents",
+            &emp_cookie,
+            &emp_csrf,
+            format!(
+                "doc_code=SCP-EMP&title=Verboten&doc_type=scope&source_type=markdown_editor&classification_level_id={level_id}"
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(emp_create.status(), StatusCode::FORBIDDEN);
+
+    // 3. Scope-Dokument als ISB ohne manuellen Inhalt anlegen -> nutzt ISO-Scope-Vorlage
+    let create_resp = app
+        .clone()
+        .oneshot(post_form(
+            "/documents",
+            &iso_cookie,
+            &iso_csrf,
+            format!(
+                "doc_code=SCP-001&title=ISMS+Geltungsbereich&doc_type=scope&source_type=markdown_editor&classification_level_id={level_id}"
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+
+    let doc_row = sqlx::query("SELECT id, doc_type FROM documents WHERE doc_code = 'SCP-001'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let doc_id: Uuid = doc_row.get("id");
+    assert_eq!(doc_row.get::<String, _>("doc_type"), "scope");
+
+    let v01_row = sqlx::query(
+        "SELECT id, status, content_markdown FROM document_versions WHERE document_id = $1 AND version_number = '0.1'",
+    )
+    .bind(doc_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let v01_id: Uuid = v01_row.get("id");
+    assert_eq!(v01_row.get::<String, _>("status"), "draft");
+    let md: String = v01_row.get("content_markdown");
+    assert!(md.contains("# Geltungsbereich (Scope) des ISMS"));
+    assert!(md.contains("## 7. Ausschlüsse"));
+
+    // 4. Filter ?doc_type=scope zeigt das Dokument mit deutscher Beschriftung
+    let list_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/documents?doc_type=scope")
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let list_html = String::from_utf8(
+        to_bytes(list_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(list_html.contains("SCP-001"));
+    assert!(list_html.contains("Geltungsbereich (Scope)"));
+
+    // 5. Auditor sieht Entwurf vor Freigabe nicht
+    let aud_draft_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/documents/{doc_id}"))
+                .header(header::COOKIE, &aud_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(aud_draft_resp.status(), StatusCode::NOT_FOUND);
+
+    // 6. Freigeben, neue Version ableiten, bearbeiten und erneut freigeben
+    let approve_v01 = app
+        .clone()
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions/{v01_id}/approve"),
+            &iso_cookie,
+            &iso_csrf,
+            String::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(approve_v01.status(), StatusCode::OK);
+
+    let aud_approved_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/documents/{doc_id}"))
+                .header(header::COOKIE, &aud_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(aud_approved_resp.status(), StatusCode::OK);
+    let view_html = String::from_utf8(
+        to_bytes(aud_approved_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(view_html.contains("Geltungsbereich (Scope)"));
+    assert!(view_html.contains("1. Zweck und Geltungsbereich"));
+
+    let derive_resp = app
+        .clone()
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions"),
+            &iso_cookie,
+            &iso_csrf,
+            "version_number=1.0&change_summary=Standort+Muenchen+ergaenzt".to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(derive_resp.status(), StatusCode::OK);
+
+    let v10_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM document_versions WHERE document_id = $1 AND version_number = '1.0'",
+    )
+    .bind(doc_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let approve_v10 = app
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions/{v10_id}/approve"),
+            &iso_cookie,
+            &iso_csrf,
+            String::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(approve_v10.status(), StatusCode::OK);
+
+    let v01_status: String =
+        sqlx::query_scalar("SELECT status FROM document_versions WHERE id = $1")
+            .bind(v01_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let v10_status: String =
+        sqlx::query_scalar("SELECT status FROM document_versions WHERE id = $1")
+            .bind(v10_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(v01_status, "archived");
+    assert_eq!(v10_status, "approved");
+}
+
+fn extract_hidden_csrf_token(html: &str) -> String {
+    let marker = "name=\"csrf_token\" value=\"";
+    let start = html
+        .find(marker)
+        .expect("Formular muss input[name=\"csrf_token\"] enthalten")
+        + marker.len();
+    let end = html[start..]
+        .find('"')
+        .expect("Schließendes Anführungszeichen für csrf_token erwartet");
+    html[start..start + end].to_string()
+}
+
+fn build_multipart_document_body(
+    boundary: &str,
+    csrf_field: Option<&str>,
+    doc_code: &str,
+    level_id: &str,
+) -> Vec<u8> {
+    let mut parts: Vec<(&str, &str)> = Vec::new();
+    if let Some(tok) = csrf_field {
+        parts.push(("csrf_token", tok));
+    }
+    parts.extend([
+        ("doc_code", doc_code),
+        ("title", "ISMS Geltungsbereich (Browser-Submit)"),
+        ("doc_type", "scope"),
+        ("source_type", "markdown_editor"),
+        ("classification_level_id", level_id),
+        ("review_interval_months", "12"),
+        (
+            "content_markdown",
+            "# Geltungsbereich\n\n## 1. Zweck\nTest über multipart/form-data.",
+        ),
+    ]);
+
+    let mut body = Vec::new();
+    for (name, val) in parts {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    body
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn create_document_multipart_accepts_form_csrf_and_rejects_missing_or_invalid(pool: PgPool) {
+    let cfg = test_config();
+    let state = test_state(pool.clone(), cfg.clone());
+    seed_initial_data(&pool, &cfg).await.unwrap();
+    let app = build_router(state);
+
+    let (_iso_id, iso_cookie, iso_csrf) =
+        create_user_with_session(&pool, &cfg, "isb-csrf@example.com", Role::Iso, None).await;
+
+    let level_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM classification_levels ORDER BY rank ASC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // 1. Formularseite laden und gerendertes Hidden-CSRF-Token extrahieren
+    let form_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/documents/new?doc_type=scope")
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(form_resp.status(), StatusCode::OK);
+    let form_html = String::from_utf8(
+        to_bytes(form_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let extracted_csrf = extract_hidden_csrf_token(&form_html);
+    assert_eq!(extracted_csrf, iso_csrf);
+
+    let boundary = "----insisms-csrf-multipart-boundary";
+
+    // 2. Erfolgreicher multipart/form-data POST ohne X-CSRF-Token-Header (nur Form-Feld)
+    let ok_body = build_multipart_document_body(
+        boundary,
+        Some(&extracted_csrf),
+        "SCP-001",
+        &level_id.to_string(),
+    );
+    let ok_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/documents")
+                .header(header::COOKIE, &iso_cookie)
+                .header(
+                    header::ORIGIN,
+                    HeaderValue::from_static("http://localhost:8080"),
+                )
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(ok_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::SEE_OTHER);
+
+    let created_type: String =
+        sqlx::query_scalar("SELECT doc_type FROM documents WHERE doc_code = 'SCP-001'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(created_type, "scope");
+
+    // 3. Fehlendes CSRF-Token wird mit 403 Forbidden abgelehnt
+    let missing_body =
+        build_multipart_document_body(boundary, None, "SCP-002", &level_id.to_string());
+    let missing_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/documents")
+                .header(header::COOKIE, &iso_cookie)
+                .header(
+                    header::ORIGIN,
+                    HeaderValue::from_static("http://localhost:8080"),
+                )
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(missing_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_resp.status(), StatusCode::FORBIDDEN);
+
+    // 4. Ungültiges CSRF-Token wird mit 403 Forbidden abgelehnt
+    let invalid_body = build_multipart_document_body(
+        boundary,
+        Some("ungueltiges-token"),
+        "SCP-003",
+        &level_id.to_string(),
+    );
+    let invalid_resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/documents")
+                .header(header::COOKIE, &iso_cookie)
+                .header(
+                    header::ORIGIN,
+                    HeaderValue::from_static("http://localhost:8080"),
+                )
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(invalid_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(invalid_resp.status(), StatusCode::FORBIDDEN);
+}

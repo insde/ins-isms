@@ -5,8 +5,25 @@
     <input class="input" id="company_name" name="company_name" type="text" required maxlength="255" value="{{ company_name }}">
   </div>
   <div class="form-group">
-    <label class="form-label" for="scope_statement">Geltungsbereich (Scope Statement)</label>
-    <textarea class="textarea textarea-lg" id="scope_statement" name="scope_statement">{{ scope_statement }}</textarea>
+    <label class="form-label" for="scope_statement">Zertifikats-Scope (Kurzfassung)</label>
+    <textarea class="textarea" id="scope_statement" name="scope_statement" rows="4" style="min-height:5.5rem;">{{ scope_statement }}</textarea>
+    <span class="form-hint">Kompakte Zusammenfassung (2–3 Sätze) für das ISO-27001-Zertifikat. Die ausführliche Abgrenzung wird als gelenktes Scope-Dokument gepflegt.</span>
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="scope_document_id">Ausführliches Scope-Dokument</label>
+    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+      <select class="select" id="scope_document_id" name="scope_document_id" style="flex:1; min-width:200px;">
+        <option value="">– Kein Scope-Dokument verknüpft –</option>
+        {% for doc in scope_documents %}
+        <option value="{{ doc.id }}" {% if doc.id.to_string() == selected_scope_document_id %}selected{% endif %}>{{ doc.label }}</option>
+        {% endfor %}
+      </select>
+      {% if !linked_scope_document_id.is_empty() %}
+      <a class="btn btn-sm" href="/documents/{{ linked_scope_document_id }}">Ausführliches Scope-Dokument öffnen</a>
+      {% else %}
+      <a class="btn btn-sm" href="/documents/new?doc_type=scope">Ausführliches Scope-Dokument anlegen</a>
+      {% endif %}
+    </div>
   </div>
   <div class="form-group">
     <span class="form-label">Ziel-Frameworks</span>

@@ -30,6 +30,7 @@ pub struct PreviewMarkdownForm {
 #[derive(Template)]
 #[template(path = "documents/edit.html")]
 struct DocumentEditTemplate {
+    csrf_token: String,
     doc_id: Uuid,
     version_id: Uuid,
     doc_code: String,
@@ -112,10 +113,12 @@ pub async fn edit_version_page_handler(
         "documents",
     );
 
+    let csrf_token = shell.csrf_token.clone();
     render_page(
         &headers,
         shell,
         &DocumentEditTemplate {
+            csrf_token,
             doc_id,
             version_id,
             doc_code,

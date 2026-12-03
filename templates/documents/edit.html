@@ -11,6 +11,7 @@
     <a class="btn" href="/documents/{{ doc_id }}?version={{ version_id }}">Zur Ansicht</a>
     {% if can_approve %}
     <form method="post" action="/documents/{{ doc_id }}/versions/{{ version_id }}/approve" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button type="submit" class="btn btn-primary">Jetzt freigeben</button>
     </form>
     {% endif %}
@@ -19,6 +20,7 @@
 
 <section class="card">
   <form method="post" action="/documents/{{ doc_id }}/versions/{{ version_id }}" enctype="multipart/form-data" class="stack-md">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="md-editor-meta">
       <div class="form-row">
         <label class="form-label" for="version_number">Versionsnummer *</label>

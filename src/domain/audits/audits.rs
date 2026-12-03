@@ -102,6 +102,7 @@ struct AuditDrawerTemplate {
 #[derive(Template)]
 #[template(path = "audits/detail.html")]
 struct AuditDetailTemplate {
+    csrf_token: String,
     id: Uuid,
     audit_code: String,
     title: String,
@@ -646,10 +647,12 @@ pub async fn audit_detail_handler(
 
     let page_title = format!("{audit_code} · {title}");
     let shell = ShellContext::from_user(&user, &page_title, "Interne Audits", "audits");
+    let csrf_token = shell.csrf_token.clone();
     render_page(
         &headers,
         shell,
         &AuditDetailTemplate {
+            csrf_token,
             id: row.get("id"),
             audit_code,
             title,

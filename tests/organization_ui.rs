@@ -437,3 +437,194 @@ async fn system_assets_support_facility_ot_equipment_and_other_types(pool: PgPoo
     assert!(body.contains("OT-001"));
     assert!(body.contains("OTH-001"));
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn organization_profile_links_scope_document_and_saves_short_scope(pool: PgPool) {
+    let cfg = test_config();
+    seed_initial_data(&pool, &cfg).await.unwrap();
+    let app = build_router(test_state(pool.clone(), cfg.clone()));
+
+    let (iso_id, iso_cookie, iso_csrf) =
+        create_user_with_session(&pool, &cfg, "iso-org-scope@example.com", Role::Iso, None).await;
+
+    // 1. Ohne verknüpftes Scope-Dokument erscheint der Anlegen-Link
+    let overview_before = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/organization")
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(overview_before.status(), StatusCode::OK);
+    let overview_before_html = String::from_utf8(
+        to_bytes(overview_before.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(overview_before_html.contains("Zertifikats-Scope (Kurzfassung)"));
+    assert!(overview_before_html.contains("Ausführliches Scope-Dokument anlegen"));
+    assert!(overview_before_html.contains("/documents/new?doc_type=scope"));
+
+    let level_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM classification_levels WHERE code = 'C2'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // 2. Nicht-Scope-Dokument anlegen -> Verknüpfung muss abgelehnt werden
+    let policy_doc_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO documents (doc_code, title, doc_type, source_type, classification_level_id, owner_user_id)
+        VALUES ('POL-ORG-1', 'Test-Richtlinie', 'policy', 'markdown_editor', $1, $2)
+        RETURNING id
+        "#,
+    )
+    .bind(level_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let invalid_link_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/organization/profile")
+                .header(header::COOKIE, &iso_cookie)
+                .header("origin", "http://localhost:8080")
+                .header("x-csrf-token", &iso_csrf)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "company_name=Beispiel+GmbH&scope_statement=Kurzfassung&scope_document_id={policy_doc_id}&fw_iso27001=1"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(invalid_link_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 3. Scope-Dokument anlegen & im Profil-Formular als Auswahl prüfen
+    let scope_doc_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO documents (doc_code, title, doc_type, source_type, classification_level_id, owner_user_id)
+        VALUES ('SCP-ORG-1', 'ISMS-Geltungsbereich', 'scope', 'markdown_editor', $1, $2)
+        RETURNING id
+        "#,
+    )
+    .bind(level_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let form_before = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/organization/profile/edit")
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(form_before.status(), StatusCode::OK);
+    let form_before_html = String::from_utf8(
+        to_bytes(form_before.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(form_before_html.contains("Zertifikats-Scope (Kurzfassung)"));
+    assert!(form_before_html.contains("SCP-ORG-1"));
+    assert!(!form_before_html.contains("POL-ORG-1"));
+    assert!(form_before_html.contains("/documents/new?doc_type=scope"));
+
+    // 4. Kurz-Scope und scope_document_id speichern
+    let update_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/organization/profile")
+                .header(header::COOKIE, &iso_cookie)
+                .header("origin", "http://localhost:8080")
+                .header("x-csrf-token", &iso_csrf)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "company_name=Beispiel+GmbH&scope_statement=Entwicklung+und+Betrieb+von+Cloud-Software+am+Standort+Berlin.&scope_document_id={scope_doc_id}&fw_iso27001=1"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(update_resp.status(), StatusCode::SEE_OTHER);
+
+    let row = sqlx::query(
+        "SELECT scope_statement, scope_document_id FROM organization_profile WHERE id = 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        row.try_get::<String, _>("scope_statement").unwrap(),
+        "Entwicklung und Betrieb von Cloud-Software am Standort Berlin."
+    );
+    assert_eq!(
+        row.try_get::<Option<Uuid>, _>("scope_document_id").unwrap(),
+        Some(scope_doc_id)
+    );
+
+    // 5. Übersicht und Formular zeigen jetzt den Öffnen-Link
+    let overview_after = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/organization")
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(overview_after.status(), StatusCode::OK);
+    let overview_after_html = String::from_utf8(
+        to_bytes(overview_after.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(overview_after_html.contains("Ausführliches Scope-Dokument öffnen"));
+    assert!(overview_after_html.contains(&format!("/documents/{scope_doc_id}")));
+    assert!(overview_after_html.contains("SCP-ORG-1"));
+
+    let form_after = app
+        .oneshot(
+            Request::builder()
+                .uri("/organization/profile/edit")
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(form_after.status(), StatusCode::OK);
+    let form_after_html = String::from_utf8(
+        to_bytes(form_after.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(form_after_html.contains("Ausführliches Scope-Dokument öffnen"));
+    assert!(form_after_html.contains(&format!("/documents/{scope_doc_id}")));
+}

@@ -42,14 +42,20 @@
 
 <section class="grid-2">
   <div class="card stack-sm">
-    <h2 style="margin:0; font-size:15px;">Geltungsbereich (Scope)</h2>
+    <h2 style="margin:0; font-size:15px;">Zertifikats-Scope (Kurzfassung)</h2>
     {% if scope_statement.is_empty() %}
-    <p class="muted" style="margin:0;">Noch kein Geltungsbereich hinterlegt. Bitte unter Organisation pflegen.</p>
+    <p class="muted" style="margin:0;">Noch kein Zertifikats-Scope hinterlegt. Bitte unter Organisation pflegen.</p>
     {% else %}
     <p style="margin:0;">{{ scope_statement }}</p>
     {% endif %}
+    {% if scope_document_visible %}
+    <p class="muted" style="margin:0; font-size:12px;">Ausführliches Scope-Dokument: <strong>{{ scope_document_label }}</strong></p>
+    {% endif %}
     <div class="form-actions">
       <a class="btn btn-sm" href="/organization">Profil bearbeiten</a>
+      {% if scope_document_visible %}
+      <a class="btn btn-sm" href="/documents/{{ scope_document_id }}">Scope-Dokument öffnen</a>
+      {% endif %}
     </div>
   </div>
 

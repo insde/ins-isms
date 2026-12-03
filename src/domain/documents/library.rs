@@ -16,7 +16,10 @@ use crate::{
     db::begin_audited_tx,
     domain::{
         classification::assets::SelectOption,
-        documents::{DocType, SourceType, VersionStatus, can_edit_document, validate_external_url},
+        documents::{
+            DocType, SourceType, VersionStatus, can_edit_document, default_scope_markdown_template,
+            validate_external_url,
+        },
         organization::profile::parse_optional_uuid,
     },
     error::AppError,
@@ -30,6 +33,7 @@ pub struct DocumentRowView {
     pub doc_code: String,
     pub title: String,
     pub doc_type_label: &'static str,
+    pub doc_type_badge_css: &'static str,
     pub source_type_label: &'static str,
     pub source_type_str: &'static str,
     pub level_code: String,
@@ -81,14 +85,22 @@ struct DocumentDrawerTemplate {
     can_edit: bool,
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct NewDocumentQuery {
+    pub doc_type: Option<String>,
+}
+
 #[derive(Template)]
 #[template(path = "documents/new.html")]
 struct NewDocumentTemplate {
+    csrf_token: String,
     levels: Vec<SelectOption>,
     units: Vec<SelectOption>,
     users: Vec<SelectOption>,
     default_owner_unit_id: String,
     default_owner_user_id: String,
+    selected_doc_type: String,
+    initial_content_markdown: String,
 }
 
 fn format_review_date(dt: Option<DateTime<Utc>>) -> (String, bool) {
@@ -283,6 +295,7 @@ pub async fn list_documents_handler(
             doc_code: r.get("doc_code"),
             title: r.get("title"),
             doc_type_label: doc_type.label(),
+            doc_type_badge_css: doc_type.badge_class(),
             source_type_label: source_type.label(),
             source_type_str: source_type.as_str(),
             level_code: r.get("level_code"),
@@ -410,6 +423,7 @@ pub async fn document_drawer_handler(
         doc_code: row.get("doc_code"),
         title: row.get("title"),
         doc_type_label: doc_type.label(),
+        doc_type_badge_css: doc_type.badge_class(),
         source_type_label: source_type.label(),
         source_type_str: source_type.as_str(),
         level_code: row.get("level_code"),
@@ -450,6 +464,7 @@ pub async fn new_document_form_handler(
     State(state): State<AppState>,
     user: CurrentUser,
     headers: HeaderMap,
+    Query(query): Query<NewDocumentQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     forbid_auditor(&user)?;
     if user.role == Role::Employee {
@@ -457,6 +472,17 @@ pub async fn new_document_form_handler(
             "Keine Berechtigung zum Anlegen von Dokumenten.".to_string(),
         ));
     }
+
+    let selected_doc_type = query
+        .doc_type
+        .as_deref()
+        .and_then(|raw| DocType::from_str(raw).ok())
+        .unwrap_or(DocType::Policy);
+    let initial_content_markdown = if selected_doc_type == DocType::Scope {
+        default_scope_markdown_template().to_string()
+    } else {
+        String::new()
+    };
 
     let (levels, units, users) = load_select_options(&state.pool).await?;
     let shell = ShellContext::from_user(
@@ -466,10 +492,12 @@ pub async fn new_document_form_handler(
         "documents",
     );
 
+    let csrf_token = shell.csrf_token.clone();
     render_page(
         &headers,
         shell,
         &NewDocumentTemplate {
+            csrf_token,
             levels,
             units,
             users,
@@ -478,6 +506,8 @@ pub async fn new_document_form_handler(
                 .map(|u| u.to_string())
                 .unwrap_or_default(),
             default_owner_user_id: user.id.to_string(),
+            selected_doc_type: selected_doc_type.as_str().to_string(),
+            initial_content_markdown,
         },
     )
 }
@@ -664,7 +694,13 @@ pub async fn create_document_handler(
                     .content_markdown
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or_else(|| {
-                        format!("# {title}\n\n<a id=\"einleitung\"></a>\n## 1. Geltungsbereich\n")
+                        if doc_type == DocType::Scope {
+                            default_scope_markdown_template().to_string()
+                        } else {
+                            format!(
+                                "# {title}\n\n<a id=\"einleitung\"></a>\n## 1. Geltungsbereich\n"
+                            )
+                        }
                     });
                 (Some(md), None, None, None, None)
             }

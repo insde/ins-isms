@@ -454,7 +454,7 @@ pub async fn seed_policies_from_dir_tx(
             .filter(|s| {
                 matches!(
                     s.as_str(),
-                    "policy" | "guideline" | "sop" | "record" | "template" | "runbook"
+                    "policy" | "guideline" | "sop" | "record" | "template" | "runbook" | "scope"
                 )
             })
             .unwrap_or_else(|| "policy".to_string());

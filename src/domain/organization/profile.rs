@@ -22,6 +22,10 @@ use crate::{
 pub struct OrganizationProfileView {
     pub company_name: String,
     pub scope_statement: String,
+    pub scope_document_id: Option<Uuid>,
+    pub scope_document_id_str: String,
+    pub scope_document_label: String,
+    pub scope_document_approved: bool,
     pub target_frameworks: Vec<String>,
     pub frameworks_display: String,
 }
@@ -50,6 +54,7 @@ struct OrganizationOverviewTemplate {
     can_edit_profile: bool,
     can_manage_units: bool,
     can_view_units: bool,
+    is_restricted_viewer: bool,
 }
 
 #[derive(Template)]
@@ -57,6 +62,9 @@ struct OrganizationOverviewTemplate {
 struct ProfileFormTemplate {
     company_name: String,
     scope_statement: String,
+    linked_scope_document_id: String,
+    selected_scope_document_id: String,
+    scope_documents: Vec<SelectOption>,
     has_iso27001: bool,
     has_nis2: bool,
     csrf_token: String,
@@ -79,6 +87,7 @@ struct UnitFormTemplate {
 pub struct ProfileForm {
     pub company_name: String,
     pub scope_statement: String,
+    pub scope_document_id: Option<String>,
     pub fw_iso27001: Option<String>,
     pub fw_nis2: Option<String>,
 }
@@ -92,24 +101,61 @@ pub struct UnitForm {
 
 async fn load_profile(state: &AppState) -> Result<OrganizationProfileView, AppError> {
     let row = sqlx::query(
-        "SELECT company_name, scope_statement, target_frameworks FROM organization_profile WHERE id = 1",
+        r#"
+        SELECT
+            op.company_name,
+            op.scope_statement,
+            op.target_frameworks,
+            op.scope_document_id,
+            COALESCE(d.doc_code, '') AS scope_doc_code,
+            COALESCE(d.title, '') AS scope_doc_title,
+            EXISTS (
+                SELECT 1 FROM document_versions dv
+                WHERE dv.document_id = op.scope_document_id AND dv.status = 'approved'
+            ) AS scope_doc_approved
+        FROM organization_profile op
+        LEFT JOIN documents d ON d.id = op.scope_document_id
+        WHERE op.id = 1
+        "#,
     )
     .fetch_optional(&state.pool)
     .await?;
 
-    let (company_name, scope_statement, target_frameworks) = match row {
+    let (
+        company_name,
+        scope_statement,
+        scope_document_id,
+        scope_document_label,
+        scope_document_approved,
+        target_frameworks,
+    ) = match row {
         Some(r) => {
             let fw_json: serde_json::Value = r.try_get("target_frameworks")?;
             let list: Vec<String> = serde_json::from_value(fw_json).unwrap_or_default();
+            let scope_doc_id: Option<Uuid> = r.try_get("scope_document_id")?;
+            let doc_code: String = r.try_get("scope_doc_code")?;
+            let doc_title: String = r.try_get("scope_doc_title")?;
+            let doc_approved: bool = r.try_get("scope_doc_approved")?;
+            let doc_label = if scope_doc_id.is_some() && !doc_code.is_empty() {
+                format!("{doc_code} · {doc_title}")
+            } else {
+                String::new()
+            };
             (
                 r.try_get::<String, _>("company_name")?,
                 r.try_get::<String, _>("scope_statement")?,
+                scope_doc_id,
+                doc_label,
+                doc_approved,
                 list,
             )
         }
         None => (
             "Meine Organisation".to_string(),
             String::new(),
+            None,
+            String::new(),
+            false,
             vec!["ISO27001_2022".to_string()],
         ),
     };
@@ -123,9 +169,46 @@ async fn load_profile(state: &AppState) -> Result<OrganizationProfileView, AppEr
     Ok(OrganizationProfileView {
         company_name,
         scope_statement,
+        scope_document_id,
+        scope_document_id_str: scope_document_id.map(|u| u.to_string()).unwrap_or_default(),
+        scope_document_label,
+        scope_document_approved,
         target_frameworks,
         frameworks_display,
     })
+}
+
+async fn load_scope_document_options(state: &AppState) -> Result<Vec<SelectOption>, AppError> {
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            d.id,
+            d.doc_code,
+            d.title,
+            EXISTS (
+                SELECT 1 FROM document_versions dv
+                WHERE dv.document_id = d.id AND dv.status = 'approved'
+            ) AS has_approved
+        FROM documents d
+        WHERE d.doc_type = 'scope'
+        ORDER BY has_approved DESC, d.doc_code ASC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let code: String = r.try_get("doc_code")?;
+        let title: String = r.try_get("title")?;
+        let approved: bool = r.try_get("has_approved")?;
+        let status_hint = if approved { "Freigegeben" } else { "Entwurf" };
+        out.push(SelectOption {
+            id: r.try_get("id")?,
+            label: format!("{code} · {title} ({status_hint})"),
+        });
+    }
+    Ok(out)
 }
 
 async fn load_units(state: &AppState) -> Result<Vec<OrganizationUnitView>, AppError> {
@@ -206,6 +289,7 @@ pub async fn overview_handler(
             can_edit_profile: user.role.is_iso_or_admin(),
             can_manage_units: user.role.is_admin(),
             can_view_units,
+            is_restricted_viewer: matches!(user.role, Role::Auditor | Role::Employee),
         },
     )
 }
@@ -238,9 +322,22 @@ pub async fn edit_profile_form_handler(
     RequireIsoOrAdmin(user): RequireIsoOrAdmin,
 ) -> Result<impl IntoResponse, AppError> {
     let profile = load_profile(&state).await?;
+    let scope_documents = load_scope_document_options(&state).await?;
+    let linked_scope_document_id = profile.scope_document_id_str.clone();
+    let selected_scope_document_id = if !linked_scope_document_id.is_empty() {
+        linked_scope_document_id.clone()
+    } else if scope_documents.len() == 1 {
+        scope_documents[0].id.to_string()
+    } else {
+        String::new()
+    };
+
     render_template(&ProfileFormTemplate {
         company_name: profile.company_name,
         scope_statement: profile.scope_statement,
+        linked_scope_document_id,
+        selected_scope_document_id,
+        scope_documents,
         has_iso27001: profile
             .target_frameworks
             .iter()
@@ -264,6 +361,28 @@ pub async fn update_profile_handler(
         ]));
     }
 
+    let scope_document_id = parse_optional_uuid(form.scope_document_id.as_deref())?;
+    if let Some(doc_id) = scope_document_id {
+        let doc_type: Option<String> =
+            sqlx::query_scalar("SELECT doc_type FROM documents WHERE id = $1")
+                .bind(doc_id)
+                .fetch_optional(&state.pool)
+                .await?;
+        match doc_type.as_deref() {
+            None => {
+                return Err(AppError::Validation(vec![
+                    "Das ausgewählte Scope-Dokument wurde nicht gefunden.".to_string(),
+                ]));
+            }
+            Some("scope") => {}
+            Some(_) => {
+                return Err(AppError::Validation(vec![
+                    "Es können ausschließlich Dokumente vom Typ 'Geltungsbereich (Scope)' verknüpft werden.".to_string(),
+                ]));
+            }
+        }
+    }
+
     let mut frameworks = Vec::new();
     if form.fw_iso27001.is_some() {
         frameworks.push("ISO27001_2022");
@@ -283,13 +402,15 @@ pub async fn update_profile_handler(
         UPDATE organization_profile
         SET company_name = $1,
             scope_statement = $2,
-            target_frameworks = $3,
+            scope_document_id = $3,
+            target_frameworks = $4,
             updated_at = NOW()
         WHERE id = 1
         "#,
     )
     .bind(&company_name)
     .bind(form.scope_statement.trim())
+    .bind(scope_document_id)
     .bind(fw_json)
     .execute(&mut *tx)
     .await?;

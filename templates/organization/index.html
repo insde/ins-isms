@@ -17,16 +17,14 @@
   {% endif %}
 </div>
 
-<section class="card stack-sm">
+<section class="card stack-md">
   <div class="toolbar" style="padding:0 0 10px 0;">
     <h2 style="margin:0; font-size:15px;">Organisationsprofil</h2>
     <span class="badge badge-info">{{ profile.frameworks_display }}</span>
   </div>
-  <dl class="drawer-meta">
+  <dl class="drawer-meta" style="grid-template-columns: 180px 1fr;">
     <dt>Organisation</dt>
     <dd>{{ profile.company_name }}</dd>
-    <dt>Geltungsbereich</dt>
-    <dd>{% if profile.scope_statement.is_empty() %}<span class="muted">Nicht definiert</span>{% else %}{{ profile.scope_statement }}{% endif %}</dd>
     {% if can_edit_profile %}
     <dt>PDF-Corporate-Design</dt>
     <dd>
@@ -35,6 +33,44 @@
     </dd>
     {% endif %}
   </dl>
+  <div class="grid-2" style="border-top:1px solid var(--border-subtle); padding-top:12px;">
+    <div class="stack-sm">
+      <strong style="font-size:13px;">Zertifikats-Scope (Kurzfassung)</strong>
+      <p style="margin:0;">
+        {% if profile.scope_statement.is_empty() %}
+        <span class="muted">Nicht definiert</span>
+        {% else %}
+        {{ profile.scope_statement }}
+        {% endif %}
+      </p>
+      <span class="form-hint">Kompakte Zusammenfassung (2–3 Sätze) für das ISO-27001-Zertifikat. Die ausführliche Abgrenzung wird als gelenktes Scope-Dokument gepflegt.</span>
+    </div>
+    <div class="stack-sm">
+      <strong style="font-size:13px;">Ausführliches Scope-Dokument (ISO 4.3)</strong>
+      {% if !profile.scope_document_id_str.is_empty() %}
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span>{{ profile.scope_document_label }}</span>
+        {% if profile.scope_document_approved %}
+        <span class="badge badge-approved">Freigegeben</span>
+        {% else %}
+        <span class="badge badge-draft">Entwurf</span>
+        {% endif %}
+      </div>
+      {% if profile.scope_document_approved || !is_restricted_viewer %}
+      <div class="form-actions">
+        <a class="btn btn-sm" href="/documents/{{ profile.scope_document_id_str }}">Ausführliches Scope-Dokument öffnen</a>
+      </div>
+      {% endif %}
+      {% else %}
+      <p class="muted" style="margin:0;">Noch kein ausführliches Scope-Dokument verknüpft.</p>
+      {% if can_edit_profile %}
+      <div class="form-actions">
+        <a class="btn btn-sm" href="/documents/new?doc_type=scope">Ausführliches Scope-Dokument anlegen</a>
+      </div>
+      {% endif %}
+      {% endif %}
+    </div>
+  </div>
 </section>
 
 {% if can_view_units %}

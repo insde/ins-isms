@@ -24,16 +24,18 @@ pub enum DocType {
     Record,
     Template,
     Runbook,
+    Scope,
 }
 
 impl DocType {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Policy,
         Self::Guideline,
         Self::Sop,
         Self::Record,
         Self::Template,
         Self::Runbook,
+        Self::Scope,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -44,6 +46,7 @@ impl DocType {
             Self::Record => "record",
             Self::Template => "template",
             Self::Runbook => "runbook",
+            Self::Scope => "scope",
         }
     }
 
@@ -55,6 +58,15 @@ impl DocType {
             Self::Record => "Nachweis / Protokoll",
             Self::Template => "Vorlage",
             Self::Runbook => "Runbook",
+            Self::Scope => "Geltungsbereich (Scope)",
+        }
+    }
+
+    pub fn badge_class(self) -> &'static str {
+        match self {
+            Self::Scope => "badge-info",
+            Self::Policy => "badge-c2",
+            _ => "badge-neutral",
         }
     }
 }
@@ -76,6 +88,7 @@ impl FromStr for DocType {
             "record" => Ok(Self::Record),
             "template" => Ok(Self::Template),
             "runbook" => Ok(Self::Runbook),
+            "scope" => Ok(Self::Scope),
             other => Err(AppError::Validation(vec![format!(
                 "Ungültiger Dokumenttyp: {other}"
             )])),
@@ -188,6 +201,55 @@ impl FromStr for VersionStatus {
             )])),
         }
     }
+}
+
+/// Liefert die strukturierte Markdown-Vorlage für ein ISMS-Scope-Dokument (ISO/IEC 27001 Kap. 4.3).
+pub fn default_scope_markdown_template() -> &'static str {
+    r#"# Geltungsbereich (Scope) des ISMS
+
+<a id="zweck-und-geltungsbereich"></a>
+## 1. Zweck und Geltungsbereich
+
+Dieses Dokument beschreibt den verbindlichen Anwendungsbereich des Informationssicherheits-Managementsystems (ISMS) gemäß ISO/IEC 27001:2022 (Klausel 4.3) sowie die Abgrenzung zu angrenzenden Bereichen.
+
+<a id="abgedeckte-dienstleistungen-und-prozesse"></a>
+## 2. Abgedeckte Dienstleistungen und Prozesse
+
+- Kernprozesse und geschäftskritische Dienstleistungen im Geltungsbereich:
+- Unterstützende IT- und Verwaltungsprozesse:
+
+<a id="standorte-und-raeumlichkeiten"></a>
+## 3. Standorte und Räumlichkeiten
+
+| Standort / Gebäude | Nutzung / Funktion | Im Scope |
+|---|---|---|
+| Hauptsitz (Musterstraße 1) | Geschäftsleitung, IT-Betrieb, Entwicklung | Ja |
+| Homeoffice / Remote-Arbeitsplätze | Mobiles Arbeiten gemäß Endgeräte-Richtlinie | Ja |
+
+<a id="organisationseinheiten"></a>
+## 4. Organisationseinheiten
+
+- Geschäftsführung und Informationssicherheitsbeauftragte (ISB)
+- IT-Betrieb und Softwareentwicklung
+- Weitere einbezogene Fachabteilungen:
+
+<a id="technische-infrastruktur"></a>
+## 5. Technische Infrastruktur (High-Level)
+
+- Server- und Cloud-Plattformen (z. B. `app.example.com`, Identitätsverwaltung, Backup-Systeme)
+- Netzwerkzonen, VPN-Zugänge und Endgeräteverwaltung
+
+<a id="schnittstellen-shared-responsibility"></a>
+## 6. Schnittstellen, Abhängigkeiten und Abgrenzung (Shared Responsibility)
+
+- Externe Cloud-, Rechenzentrums- und SaaS-Dienstleister sowie die jeweilige Verantwortungsabgrenzung (physische Sicherheit, Plattformbetrieb, Datensicherung, Zugriffskontrolle)
+- Schnittstellen zu Kunden, Lieferanten und Behörden
+
+<a id="ausschluesse"></a>
+## 7. Ausschlüsse
+
+- Dokumentierte Begründung, sofern einzelne Standorte, Tochtergesellschaften oder Systeme bewusst außerhalb des ISMS-Geltungsbereichs liegen (ansonsten: „Keine Ausschlüsse.“).
+"#
 }
 
 pub fn validate_external_url(raw: &str, is_production: bool) -> Result<String, AppError> {
