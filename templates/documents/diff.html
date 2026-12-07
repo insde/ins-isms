@@ -1,0 +1,115 @@
+<div class="page-header">
+  <div>
+    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.25rem;">
+      <span class="code-pill">{{ doc_code }}</span>
+      <span class="badge {{ doc_type_badge_css }}">{{ doc_type_label }}</span>
+      <span class="badge {{ badge_css_class }}">{{ level_code }}</span>
+      <span class="badge badge-info">Versionsvergleich</span>
+    </div>
+    <h1 class="page-title">{{ title }}</h1>
+    <p class="page-subtitle">Vergleich zwischen v{{ from_meta.version_number }} und v{{ to_meta.version_number }}</p>
+  </div>
+  <div class="toolbar-group">
+    <a class="btn" href="/documents/{{ doc_id }}?version={{ to_meta.id }}">Zurück zum Dokument</a>
+    <a class="btn" href="/documents">Alle Dokumente</a>
+  </div>
+</div>
+
+<section class="card" style="margin-bottom:1.25rem;">
+  <form method="get" action="/documents/{{ doc_id }}/diff" class="toolbar" style="padding:0; border:none; gap:0.75rem; flex-wrap:wrap;">
+    <label style="display:flex; align-items:center; gap:0.4rem; font-size:13px;">
+      <span>Alt (Vorher):</span>
+      <select name="from" class="select">
+        {% for opt in version_options %}
+        <option value="{{ opt.id }}" {% if opt.id == from_meta.id %}selected{% endif %}>v{{ opt.version_number }} · {{ opt.status_label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label style="display:flex; align-items:center; gap:0.4rem; font-size:13px;">
+      <span>Neu (Nachher):</span>
+      <select name="to" class="select">
+        {% for opt in version_options %}
+        <option value="{{ opt.id }}" {% if opt.id == to_meta.id %}selected{% endif %}>v{{ opt.version_number }} · {{ opt.status_label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="btn btn-primary">Vergleichen</button>
+  </form>
+</section>
+
+<div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:1rem; margin-bottom:1.25rem;">
+  <section class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.5rem;">
+      <strong>Alt: v{{ from_meta.version_number }}</strong>
+      <span class="badge {{ from_meta.status_css }}">{{ from_meta.status_label }}</span>
+    </div>
+    <dl class="drawer-meta">
+      <dt>Autor</dt>
+      <dd>{{ from_meta.author_name }}</dd>
+      <dt>Erstellt</dt>
+      <dd>{{ from_meta.created_at_label }}</dd>
+      <dt>Freigabe</dt>
+      <dd>{{ from_meta.approved_by_name }} ({{ from_meta.approved_at_label }})</dd>
+      <dt>Änderungsnotiz</dt>
+      <dd>{{ from_meta.change_summary }}</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.5rem;">
+      <strong>Neu: v{{ to_meta.version_number }}</strong>
+      <span class="badge {{ to_meta.status_css }}">{{ to_meta.status_label }}</span>
+    </div>
+    <dl class="drawer-meta">
+      <dt>Autor</dt>
+      <dd>{{ to_meta.author_name }}</dd>
+      <dt>Erstellt</dt>
+      <dd>{{ to_meta.created_at_label }}</dd>
+      <dt>Freigabe</dt>
+      <dd>{{ to_meta.approved_by_name }} ({{ to_meta.approved_at_label }})</dd>
+      <dt>Änderungsnotiz</dt>
+      <dd>{{ to_meta.change_summary }}</dd>
+    </dl>
+  </section>
+</div>
+
+{% if !metadata_diffs.is_empty() %}
+<section class="table-card" style="margin-bottom:1.25rem;">
+  <div class="toolbar">
+    <h3 style="margin:0;">Geänderte Versions-Metadaten</h3>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Feld</th>
+          <th>Alt (v{{ from_meta.version_number }})</th>
+          <th>Neu (v{{ to_meta.version_number }})</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in metadata_diffs %}
+        <tr>
+          <td><strong>{{ row.label }}</strong></td>
+          <td>{{ row.old_value }}</td>
+          <td><strong>{{ row.new_value }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+<section class="card">
+  <h3 style="margin-top:0;">Inhaltlicher Vergleich ({{ source_type_label }})</h3>
+  {% if source_type_str == "markdown_editor" %}
+    {% if has_markdown_changes %}
+      {{ markdown_diff_html|safe }}
+    {% else %}
+      <div class="alert alert-info">Keine inhaltlichen Änderungen im Markdown-Text zwischen diesen Versionen.</div>
+    {% endif %}
+  {% else %}
+    <div class="alert alert-info">Dieses Dokument nutzt die Quelle „{{ source_type_label }}“. Abweichungen zu Datei, Prüfsumme oder Ziel-URL werden oben in den Versions-Metadaten dargestellt.</div>
+  {% endif %}
+</section>

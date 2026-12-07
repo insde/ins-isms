@@ -326,6 +326,7 @@ pub fn router() -> Router<AppState> {
         .route("/documents/new", get(library::new_document_form_handler))
         .route("/documents/preview", post(editor::preview_markdown_handler))
         .route("/documents/{id}", get(view::view_document_handler))
+        .route("/documents/{id}/diff", get(view::diff_versions_handler))
         .route(
             "/documents/{id}/drawer",
             get(library::document_drawer_handler),
