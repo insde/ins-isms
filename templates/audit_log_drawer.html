@@ -33,11 +33,22 @@
       </thead>
       <tbody>
         {% for item in diff_fields %}
+        {% if item.is_multiline_diff %}
+        <tr>
+          <td colspan="3" class="audit-diff-cell">
+            <div style="margin-bottom: 0.4rem;">
+              <span class="code-pill">{{ item.field }}</span>
+            </div>
+            {{ item.diff_html|safe }}
+          </td>
+        </tr>
+        {% else %}
         <tr>
           <td><span class="code-pill">{{ item.field }}</span></td>
           <td>{{ item.before }}</td>
           <td><strong>{{ item.after }}</strong></td>
         </tr>
+        {% endif %}
         {% endfor %}
       </tbody>
     </table>

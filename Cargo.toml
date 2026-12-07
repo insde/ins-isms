@@ -44,6 +44,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 pulldown-cmark = "0.12"
+similar = { version = "2", features = ["inline"] }
 ammonia = "4"
 infer = "0.16"
 tempfile = "3"

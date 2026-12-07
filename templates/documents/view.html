@@ -107,6 +107,11 @@
 <section class="table-card" style="margin-top:1.25rem;">
   <div class="toolbar">
     <h3 style="margin:0;">Versionshistorie</h3>
+    {% if can_compare_versions %}
+    <div class="toolbar-group">
+      <a class="btn btn-sm" href="/documents/{{ doc_id }}/diff">Versionen vergleichen</a>
+    </div>
+    {% endif %}
   </div>
   <div class="table-scroll">
     <table>
@@ -132,6 +137,9 @@
           <td>{{ v.created_at_label }}</td>
           <td>
             <a class="btn btn-sm" href="/documents/{{ doc_id }}?version={{ v.id }}">Anzeigen</a>
+            {% if let Some(prev_id) = v.compare_prev_id %}
+            <a class="btn btn-sm" href="/documents/{{ doc_id }}/diff?from={{ prev_id }}&amp;to={{ v.id }}">Vergleichen</a>
+            {% endif %}
             {% if v.can_edit_version %}
             <a class="btn btn-sm" href="/documents/{{ doc_id }}/versions/{{ v.id }}/edit">Bearbeiten</a>
             {% endif %}

@@ -1022,3 +1022,146 @@ async fn document_view_and_drawer_render_markdown_copy_attributes_with_escaped_b
     .unwrap();
     assert!(drawer_html.contains(&expected_attr));
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn document_version_diff_renders_side_by_side_changes_and_enforces_visibility(pool: PgPool) {
+    let cfg = test_config();
+    let state = test_state(pool.clone(), cfg.clone());
+    seed_initial_data(&pool, &cfg).await.unwrap();
+    let app = build_router(state);
+
+    let (iso_id, iso_cookie, _) =
+        create_user_with_session(&pool, &cfg, "isb-diff@example.com", Role::Iso, None).await;
+    let (_, auditor_cookie, _) =
+        create_user_with_session(&pool, &cfg, "aud-diff@example.com", Role::Auditor, None).await;
+
+    let level_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM classification_levels ORDER BY rank ASC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let doc_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO documents (doc_code, title, doc_type, source_type, classification_level_id, owner_user_id)
+        VALUES ('POL-DIFF-1', 'Backup-Richtlinie', 'policy', 'markdown_editor', $1, $2)
+        RETURNING id
+        "#,
+    )
+    .bind(level_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let v1_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO document_versions (document_id, version_number, status, content_markdown, change_summary, author_id, created_at)
+        VALUES ($1, '0.1', 'approved', E'# Backup-Richtlinie\n\nTägliche Sicherung für example.com.\nAufbewahrung: 14 Tage.\n', 'Erstfassung', $2, NOW() - INTERVAL '1 hour')
+        RETURNING id
+        "#,
+    )
+    .bind(doc_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let v2_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO document_versions (document_id, version_number, status, content_markdown, change_summary, author_id, created_at)
+        VALUES ($1, '0.2', 'draft', E'# Backup-Richtlinie\n\nTägliche Sicherung für example.com.\nAufbewahrung: 30 Tage.\nZusatz: Offsite-Replikation aktiv.\n', 'Aufbewahrung erhöht', $2, NOW())
+        RETURNING id
+        "#,
+    )
+    .bind(doc_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let view_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(view_resp.status(), StatusCode::OK);
+    let view_html = String::from_utf8(
+        to_bytes(view_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(view_html.contains(&format!(
+        "/documents/{doc_id}/diff?from={v1_id}&amp;to={v2_id}"
+    )));
+
+    let diff_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}/diff?from={v1_id}&to={v2_id}"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(diff_resp.status(), StatusCode::OK);
+    let diff_html = String::from_utf8(
+        to_bytes(diff_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(diff_html.contains("diff-table"));
+    assert!(diff_html.contains("diff-del"));
+    assert!(diff_html.contains("diff-add"));
+    assert!(diff_html.contains("14"));
+    assert!(diff_html.contains("30"));
+    assert!(diff_html.contains("Offsite-Replikation aktiv."));
+
+    let same_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}/diff?from={v1_id}&to={v1_id}"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(same_resp.status(), StatusCode::OK);
+    let same_html = String::from_utf8(
+        to_bytes(same_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        same_html
+            .contains("Keine inhaltlichen Änderungen im Markdown-Text zwischen diesen Versionen.")
+    );
+
+    let auditor_resp = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}/diff?from={v1_id}&to={v2_id}"))
+                .header(header::COOKIE, &auditor_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(auditor_resp.status(), StatusCode::FORBIDDEN);
+}

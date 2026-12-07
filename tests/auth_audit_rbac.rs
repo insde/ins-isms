@@ -593,3 +593,118 @@ async fn audit_log_list_shows_actor_and_detail_drawer_renders_diff(pool: PgPool)
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn audit_log_drawer_renders_colored_side_by_side_diff_for_multiline_markdown(pool: PgPool) {
+    let cfg = test_config();
+    seed_initial_data(&pool, &cfg).await.unwrap();
+
+    let actor_id = insert_user(
+        &pool,
+        "audit-md-actor@example.com",
+        "ActorPasswort123!",
+        Role::Iso,
+        None,
+    )
+    .await;
+    let auditor_id = insert_user(
+        &pool,
+        "audit-md-auditor@example.com",
+        "AuditorPasswort123!",
+        Role::Auditor,
+        None,
+    )
+    .await;
+
+    let level_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM classification_levels ORDER BY rank ASC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let mut tx = begin_audited_tx(&pool, Some(actor_id), Some("10.10.0.2".parse().unwrap()))
+        .await
+        .unwrap();
+    let doc_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO documents (doc_code, title, doc_type, source_type, classification_level_id, owner_user_id)
+        VALUES ('POL-AUD-1', 'Audit-Diff-Test', 'policy', 'markdown_editor', $1, $2)
+        RETURNING id
+        "#,
+    )
+    .bind(level_id)
+    .bind(actor_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+
+    let ver_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO document_versions (document_id, version_number, status, content_markdown, author_id)
+        VALUES ($1, '0.1', 'draft', E'# Überschrift\nAltzeile für example.com\n<script>alert(1)</script>\n', $2)
+        RETURNING id
+        "#,
+    )
+    .bind(doc_id)
+    .bind(actor_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx2 = begin_audited_tx(&pool, Some(actor_id), Some("10.10.0.2".parse().unwrap()))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE document_versions SET content_markdown = $1 WHERE id = $2")
+        .bind("# Überschrift\nNeuzeile für example.com\nErgänzte Vorgabe\n")
+        .bind(ver_id)
+        .execute(&mut *tx2)
+        .await
+        .unwrap();
+    tx2.commit().await.unwrap();
+
+    let update_log_id: i64 = sqlx::query_scalar(
+        "SELECT id FROM audit_logs WHERE entity_type = 'document_versions' AND action = 'document_versions.updated' AND entity_id = $1",
+    )
+    .bind(ver_id.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let (auditor_sid, _) = create_session(&pool, auditor_id, None, None, 12)
+        .await
+        .unwrap();
+    let auditor_cookie = format!(
+        "ins_session={}",
+        ins_isms::auth::session::sign_session_id(&auditor_sid, &cfg.session_secret).unwrap()
+    );
+
+    let app = build_router(test_state(pool, cfg));
+    let drawer_resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/audit-logs/{update_log_id}"))
+                .header(header::COOKIE, &auditor_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(drawer_resp.status(), StatusCode::OK);
+    let drawer_html = String::from_utf8(
+        to_bytes(drawer_resp.into_body(), 1024 * 128)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+
+    assert!(drawer_html.contains("content_markdown"));
+    assert!(drawer_html.contains("audit-diff-cell"));
+    assert!(drawer_html.contains("diff-table"));
+    assert!(drawer_html.contains("diff-del"));
+    assert!(drawer_html.contains("diff-add"));
+    assert!(!drawer_html.contains("<script>alert(1)</script>"));
+    assert!(drawer_html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+}

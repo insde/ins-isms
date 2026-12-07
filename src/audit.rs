@@ -16,7 +16,11 @@ use crate::{
     auth::rbac::{ClientIp, RequireAuditViewer},
     error::AppError,
     state::AppState,
-    web::{ShellContext, render_page, render_template},
+    web::{
+        ShellContext,
+        diff::{escape_html, render_side_by_side_diff},
+        render_page, render_template,
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -375,6 +379,8 @@ struct AuditDiffField {
     field: String,
     before: String,
     after: String,
+    is_multiline_diff: bool,
+    diff_html: String,
 }
 
 #[derive(Template)]
@@ -488,6 +494,53 @@ pub async fn audit_log_detail_handler(
     render_template(&tmpl)
 }
 
+fn build_audit_diff_field(
+    field: String,
+    old_val: Option<&Value>,
+    new_val: Option<&Value>,
+) -> AuditDiffField {
+    let old_raw = raw_diff_text(old_val);
+    let new_raw = raw_diff_text(new_val);
+    let is_multiline_diff =
+        field == "content_markdown" || old_raw.contains('\n') || new_raw.contains('\n');
+
+    if is_multiline_diff {
+        let diff = render_side_by_side_diff(&old_raw, &new_raw, "Vorher", "Nachher", 3);
+        let diff_html = if diff.has_changes {
+            diff.html
+        } else {
+            r#"<p class="muted" style="margin:0; font-size:12px;">Keine inhaltlichen Textänderungen.</p>"#.to_string()
+        };
+        AuditDiffField {
+            field,
+            before: String::new(),
+            after: String::new(),
+            is_multiline_diff: true,
+            diff_html,
+        }
+    } else {
+        AuditDiffField {
+            field,
+            before: old_val
+                .map(format_json_value)
+                .unwrap_or_else(|| "–".to_string()),
+            after: new_val
+                .map(format_json_value)
+                .unwrap_or_else(|| "–".to_string()),
+            is_multiline_diff: false,
+            diff_html: String::new(),
+        }
+    }
+}
+
+fn raw_diff_text(value: Option<&Value>) -> String {
+    match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => serde_json::to_string_pretty(other).unwrap_or_default(),
+    }
+}
+
 fn build_diff_fields(
     old_values: Option<&Value>,
     new_values: Option<&Value>,
@@ -499,16 +552,10 @@ fn build_diff_fields(
             keys.extend(old_map.keys().cloned());
             keys.extend(new_map.keys().cloned());
             keys.into_iter()
-                .map(|key| AuditDiffField {
-                    before: old_map
-                        .get(&key)
-                        .map(format_json_value)
-                        .unwrap_or_else(|| "–".to_string()),
-                    after: new_map
-                        .get(&key)
-                        .map(format_json_value)
-                        .unwrap_or_else(|| "–".to_string()),
-                    field: key,
+                .map(|key| {
+                    let old_val = old_map.get(&key);
+                    let new_val = new_map.get(&key);
+                    build_audit_diff_field(key, old_val, new_val)
                 })
                 .collect()
         }
@@ -516,13 +563,9 @@ fn build_diff_fields(
             let mut keys: Vec<_> = old_map.keys().cloned().collect();
             keys.sort();
             keys.into_iter()
-                .map(|key| AuditDiffField {
-                    before: old_map
-                        .get(&key)
-                        .map(format_json_value)
-                        .unwrap_or_else(|| "–".to_string()),
-                    after: "–".to_string(),
-                    field: key,
+                .map(|key| {
+                    let old_val = old_map.get(&key);
+                    build_audit_diff_field(key, old_val, None)
                 })
                 .collect()
         }
@@ -530,25 +573,13 @@ fn build_diff_fields(
             let mut keys: Vec<_> = new_map.keys().cloned().collect();
             keys.sort();
             keys.into_iter()
-                .map(|key| AuditDiffField {
-                    before: "–".to_string(),
-                    after: new_map
-                        .get(&key)
-                        .map(format_json_value)
-                        .unwrap_or_else(|| "–".to_string()),
-                    field: key,
+                .map(|key| {
+                    let new_val = new_map.get(&key);
+                    build_audit_diff_field(key, None, new_val)
                 })
                 .collect()
         }
-        (old_opt, new_opt) => vec![AuditDiffField {
-            field: "Wert".to_string(),
-            before: old_opt
-                .map(format_json_value)
-                .unwrap_or_else(|| "–".to_string()),
-            after: new_opt
-                .map(format_json_value)
-                .unwrap_or_else(|| "–".to_string()),
-        }],
+        (old_opt, new_opt) => vec![build_audit_diff_field("Wert".to_string(), old_opt, new_opt)],
     }
 }
 
@@ -613,19 +644,4 @@ pub async fn verify_audit_logs_handler(
     };
 
     Ok(Html(banner))
-}
-
-fn escape_html(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }

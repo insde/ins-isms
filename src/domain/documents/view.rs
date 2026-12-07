@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{collections::HashMap, str::FromStr};
 
 use askama::Template;
 use axum::{
@@ -23,12 +23,20 @@ use crate::{
     error::AppError,
     markdown::{is_valid_anchor_id, render_markdown_safe},
     state::AppState,
-    web::{ShellContext, hx_redirect_or_303, render_page, with_toast},
+    web::{
+        ShellContext, diff::render_side_by_side_diff, hx_redirect_or_303, render_page, with_toast,
+    },
 };
 
 #[derive(Debug, Deserialize, Default)]
 pub struct ViewDocumentQuery {
     pub version: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct DiffVersionsQuery {
+    pub from: Option<Uuid>,
+    pub to: Option<Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +59,7 @@ pub struct VersionHistoryItem {
     pub created_at_label: String,
     pub is_selected: bool,
     pub can_edit_version: bool,
+    pub compare_prev_id: Option<Uuid>,
 }
 
 #[derive(Template)]
@@ -83,6 +92,7 @@ struct DocumentViewTemplate {
     file_sha256: String,
     external_url: String,
     versions: Vec<VersionHistoryItem>,
+    can_compare_versions: bool,
     can_edit: bool,
     can_approve: bool,
     can_acknowledge: bool,
@@ -251,6 +261,22 @@ pub async fn view_document_handler(
         && selected_status == VersionStatus::Approved
         && user.role != Role::Auditor;
 
+    let mut chronological: Vec<(Uuid, DateTime<Utc>)> = visible_rows
+        .iter()
+        .map(|r| {
+            (
+                r.get::<Uuid, _>("id"),
+                r.get::<DateTime<Utc>, _>("created_at"),
+            )
+        })
+        .collect();
+    chronological.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+    let mut prev_by_id = HashMap::with_capacity(chronological.len());
+    for pair in chronological.windows(2) {
+        prev_by_id.insert(pair[1].0, pair[0].0);
+    }
+
     let mut versions = Vec::with_capacity(visible_rows.len());
     for r in &visible_rows {
         let vid: Uuid = r.get("id");
@@ -273,8 +299,10 @@ pub async fn view_document_handler(
             is_selected: vid == selected_vid,
             can_edit_version: can_edit
                 && matches!(st, VersionStatus::Draft | VersionStatus::InReview),
+            compare_prev_id: prev_by_id.get(&vid).copied(),
         });
     }
+    let can_compare_versions = versions.len() >= 2;
 
     let badge_css_class = match doc_row.get::<&str, _>("badge_color") {
         "neutral" => "badge-c1",
@@ -334,6 +362,7 @@ pub async fn view_document_handler(
             file_sha256: selected_row.get("file_sha256"),
             external_url: selected_row.get("external_url"),
             versions,
+            can_compare_versions,
             can_edit,
             can_approve,
             can_acknowledge,
@@ -519,4 +548,288 @@ pub async fn derive_version_handler(
         "success",
         &format!("Entwurfsversion {new_ver} angelegt."),
     ))
+}
+
+#[derive(Debug, Clone)]
+pub struct DiffVersionOption {
+    pub id: Uuid,
+    pub version_number: String,
+    pub status_label: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiffVersionMeta {
+    pub id: Uuid,
+    pub version_number: String,
+    pub status_label: &'static str,
+    pub status_css: &'static str,
+    pub author_name: String,
+    pub approved_by_name: String,
+    pub approved_at_label: String,
+    pub created_at_label: String,
+    pub change_summary: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MetadataDiffRow {
+    pub label: &'static str,
+    pub old_value: String,
+    pub new_value: String,
+}
+
+#[derive(Template)]
+#[template(path = "documents/diff.html")]
+struct DocumentDiffTemplate {
+    doc_id: Uuid,
+    doc_code: String,
+    title: String,
+    doc_type_label: &'static str,
+    doc_type_badge_css: &'static str,
+    level_code: String,
+    badge_css_class: String,
+    source_type_label: &'static str,
+    source_type_str: &'static str,
+    version_options: Vec<DiffVersionOption>,
+    from_meta: DiffVersionMeta,
+    to_meta: DiffVersionMeta,
+    metadata_diffs: Vec<MetadataDiffRow>,
+    has_markdown_changes: bool,
+    markdown_diff_html: String,
+}
+
+fn build_diff_version_meta(row: &sqlx::postgres::PgRow) -> Result<DiffVersionMeta, AppError> {
+    let st = VersionStatus::from_str(row.get::<&str, _>("status"))?;
+    let approved_at: Option<DateTime<Utc>> = row.get("approved_at");
+    let created_at: DateTime<Utc> = row.get("created_at");
+    Ok(DiffVersionMeta {
+        id: row.get("id"),
+        version_number: row.get("version_number"),
+        status_label: st.label(),
+        status_css: st.badge_class(),
+        author_name: row.get("author_name"),
+        approved_by_name: row.get("approved_by_name"),
+        approved_at_label: approved_at
+            .map(|d| d.format("%d.%m.%Y").to_string())
+            .unwrap_or_else(|| "–".to_string()),
+        created_at_label: created_at.format("%d.%m.%Y %H:%M").to_string(),
+        change_summary: row.get("change_summary"),
+    })
+}
+
+fn push_metadata_diff(
+    diffs: &mut Vec<MetadataDiffRow>,
+    label: &'static str,
+    old_val: &str,
+    new_val: &str,
+) {
+    if old_val != new_val {
+        diffs.push(MetadataDiffRow {
+            label,
+            old_value: if old_val.is_empty() {
+                "–".to_string()
+            } else {
+                old_val.to_string()
+            },
+            new_value: if new_val.is_empty() {
+                "–".to_string()
+            } else {
+                new_val.to_string()
+            },
+        });
+    }
+}
+
+pub async fn diff_versions_handler(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    headers: HeaderMap,
+    Path(doc_id): Path<Uuid>,
+    Query(query): Query<DiffVersionsQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let doc_row = sqlx::query(
+        r#"
+        SELECT
+            d.id, d.doc_code, d.title, d.doc_type, d.source_type,
+            cl.code AS level_code, cl.badge_color
+        FROM documents d
+        JOIN classification_levels cl ON cl.id = d.classification_level_id
+        WHERE d.id = $1
+        "#,
+    )
+    .bind(doc_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Dokument nicht gefunden.".to_string()))?;
+
+    let version_rows = sqlx::query(
+        r#"
+        SELECT
+            dv.id, dv.version_number, dv.status,
+            COALESCE(dv.content_markdown, '') AS content_markdown,
+            COALESCE(dv.original_filename, '') AS original_filename,
+            COALESCE(dv.file_sha256, '') AS file_sha256,
+            COALESCE(dv.external_url, '') AS external_url,
+            dv.change_summary,
+            dv.approved_at,
+            dv.created_at,
+            COALESCE(au.full_name, 'System') AS author_name,
+            COALESCE(ap.full_name, '–') AS approved_by_name
+        FROM document_versions dv
+        LEFT JOIN users au ON au.id = dv.author_id
+        LEFT JOIN users ap ON ap.id = dv.approved_by_id
+        WHERE dv.document_id = $1
+        ORDER BY dv.created_at DESC, dv.id DESC
+        "#,
+    )
+    .bind(doc_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    for requested_vid in [query.from, query.to].into_iter().flatten() {
+        let found = version_rows
+            .iter()
+            .find(|r| r.get::<Uuid, _>("id") == requested_vid)
+            .ok_or_else(|| AppError::NotFound("Dokumentversion nicht gefunden.".to_string()))?;
+        let st = VersionStatus::from_str(found.get::<&str, _>("status"))?;
+        if !can_view_version(user.role, st) {
+            return Err(AppError::Forbidden(
+                "Diese Dokumentversion ist für Ihre Rolle nicht freigegeben.".to_string(),
+            ));
+        }
+    }
+
+    let visible_rows: Vec<_> = version_rows
+        .into_iter()
+        .filter(|r| {
+            VersionStatus::from_str(r.get::<&str, _>("status"))
+                .map(|st| can_view_version(user.role, st))
+                .unwrap_or(false)
+        })
+        .collect();
+
+    if visible_rows.len() < 2 {
+        return Err(AppError::Validation(vec![
+            "Für einen Versionsvergleich müssen mindestens zwei sichtbare Versionen vorliegen."
+                .to_string(),
+        ]));
+    }
+
+    let to_row = if let Some(to_id) = query.to {
+        visible_rows
+            .iter()
+            .find(|r| r.get::<Uuid, _>("id") == to_id)
+            .ok_or_else(|| AppError::NotFound("Zielversion nicht gefunden.".to_string()))?
+    } else {
+        &visible_rows[0]
+    };
+
+    let to_id: Uuid = to_row.get("id");
+    let from_row = if let Some(from_id) = query.from {
+        visible_rows
+            .iter()
+            .find(|r| r.get::<Uuid, _>("id") == from_id)
+            .ok_or_else(|| AppError::NotFound("Ausgangsversion nicht gefunden.".to_string()))?
+    } else {
+        visible_rows
+            .iter()
+            .find(|r| r.get::<Uuid, _>("id") != to_id)
+            .unwrap_or(&visible_rows[1])
+    };
+
+    let from_meta = build_diff_version_meta(from_row)?;
+    let to_meta = build_diff_version_meta(to_row)?;
+
+    let mut metadata_diffs = Vec::new();
+    push_metadata_diff(
+        &mut metadata_diffs,
+        "Status",
+        from_meta.status_label,
+        to_meta.status_label,
+    );
+    push_metadata_diff(
+        &mut metadata_diffs,
+        "Änderungsnotiz",
+        &from_meta.change_summary,
+        &to_meta.change_summary,
+    );
+    push_metadata_diff(
+        &mut metadata_diffs,
+        "Dateiname",
+        from_row.get::<&str, _>("original_filename"),
+        to_row.get::<&str, _>("original_filename"),
+    );
+    push_metadata_diff(
+        &mut metadata_diffs,
+        "SHA-256-Prüfsumme",
+        from_row.get::<&str, _>("file_sha256"),
+        to_row.get::<&str, _>("file_sha256"),
+    );
+    push_metadata_diff(
+        &mut metadata_diffs,
+        "Externe URL",
+        from_row.get::<&str, _>("external_url"),
+        to_row.get::<&str, _>("external_url"),
+    );
+
+    let from_md = from_row.get::<&str, _>("content_markdown");
+    let to_md = to_row.get::<&str, _>("content_markdown");
+    let markdown_diff = render_side_by_side_diff(
+        from_md,
+        to_md,
+        &format!("v{} ({})", from_meta.version_number, from_meta.status_label),
+        &format!("v{} ({})", to_meta.version_number, to_meta.status_label),
+        3,
+    );
+
+    let mut version_options = Vec::with_capacity(visible_rows.len());
+    for r in &visible_rows {
+        let st = VersionStatus::from_str(r.get::<&str, _>("status"))?;
+        version_options.push(DiffVersionOption {
+            id: r.get("id"),
+            version_number: r.get("version_number"),
+            status_label: st.label(),
+        });
+    }
+
+    let doc_type = DocType::from_str(doc_row.get::<&str, _>("doc_type"))?;
+    let source_type = SourceType::from_str(doc_row.get::<&str, _>("source_type"))?;
+    let badge_css_class = match doc_row.get::<&str, _>("badge_color") {
+        "neutral" => "badge-c1",
+        "info" => "badge-c2",
+        "warning" => "badge-c3",
+        "danger" => "badge-c4",
+        _ => "badge-c2",
+    }
+    .to_string();
+
+    let doc_code: String = doc_row.get("doc_code");
+    let title: String = doc_row.get("title");
+    let shell = ShellContext::from_user(
+        &user,
+        format!("{doc_code} · Versionsvergleich"),
+        "Dokumente & Richtlinien",
+        "documents",
+    );
+
+    render_page(
+        &headers,
+        shell,
+        &DocumentDiffTemplate {
+            doc_id,
+            doc_code,
+            title,
+            doc_type_label: doc_type.label(),
+            doc_type_badge_css: doc_type.badge_class(),
+            level_code: doc_row.get("level_code"),
+            badge_css_class,
+            source_type_label: source_type.label(),
+            source_type_str: source_type.as_str(),
+            version_options,
+            from_meta,
+            to_meta,
+            metadata_diffs,
+            has_markdown_changes: markdown_diff.has_changes,
+            markdown_diff_html: markdown_diff.html,
+        },
+    )
 }

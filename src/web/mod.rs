@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod diff;
 pub mod middleware;
 pub mod palette;
 
