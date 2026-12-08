@@ -9,7 +9,7 @@ use ins_isms::{
     db::{create_pool, run_migrations},
     scheduler::spawn_scheduler,
     seed::seed_initial_data,
-    state::AppState,
+    state::{AppState, load_brand_logo},
     storage::{BlobStorage, build_storage},
 };
 
@@ -30,10 +30,12 @@ async fn main() -> anyhow::Result<()> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let scheduler_handle = spawn_scheduler(pool.clone(), Arc::clone(&config), shutdown_rx);
 
+    let brand_logo = load_brand_logo(config.app_brand_logo_path.as_deref());
     let state = AppState {
         pool,
         config: Arc::clone(&config),
         storage,
+        brand_logo,
     };
 
     let app = build_router(state);

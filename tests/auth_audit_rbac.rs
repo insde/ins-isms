@@ -31,6 +31,8 @@ fn test_config() -> Arc<Config> {
         bind_addr: "127.0.0.1:8080".parse::<SocketAddr>().unwrap(),
         app_base_url: Url::parse("http://localhost:8080").unwrap(),
         app_timezone: Berlin,
+        app_brand_name: "ins-isms".to_string(),
+        app_brand_logo_path: None,
         database_url: "postgres://unused".to_string(),
         migration_database_url: "postgres://unused".to_string(),
         session_secret: b"0123456789abcdef0123456789abcdef".to_vec(),
@@ -59,6 +61,7 @@ fn test_state(pool: PgPool, config: Arc<Config>) -> AppState {
         pool,
         config,
         storage: Arc::new(LocalBlobStorage::new(PathBuf::from("./target/test-blobs"))),
+        brand_logo: None,
     }
 }
 
@@ -707,4 +710,137 @@ async fn audit_log_drawer_renders_colored_side_by_side_diff_for_multiline_markdo
     assert!(drawer_html.contains("diff-add"));
     assert!(!drawer_html.contains("<script>alert(1)</script>"));
     assert!(drawer_html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn branding_and_brand_logo_endpoint_support_custom_and_fallback_modes(pool: PgPool) {
+    let default_cfg = test_config();
+    seed_initial_data(&pool, &default_cfg).await.unwrap();
+
+    let user_id = insert_user(
+        &pool,
+        "brand-user@example.com",
+        "BrandPasswort123!",
+        Role::Iso,
+        None,
+    )
+    .await;
+    let (sid, _) = create_session(&pool, user_id, None, None, 12)
+        .await
+        .unwrap();
+    let cookie = format!(
+        "ins_session={}",
+        ins_isms::auth::session::sign_session_id(&sid, &default_cfg.session_secret).unwrap()
+    );
+
+    let default_app = build_router(test_state(pool.clone(), default_cfg));
+
+    let logo_404 = default_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/brand-logo")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logo_404.status(), StatusCode::NOT_FOUND);
+
+    let login_default = default_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/login")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_default.status(), StatusCode::OK);
+    let login_default_html = String::from_utf8(
+        to_bytes(login_default.into_body(), 64 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let expected_version = format!("v{}", ins_isms::config::APP_VERSION);
+    assert!(login_default_html.contains("<title>Anmeldung · ins-isms</title>"));
+    assert!(login_default_html.contains("brand-mark"));
+    assert!(!login_default_html.contains("src=\"/brand-logo\""));
+    assert!(login_default_html.contains(&expected_version));
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let svg_path = dir.path().join("custom.svg");
+    std::fs::write(
+        &svg_path,
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+    )
+    .unwrap();
+
+    let mut custom_cfg = (*test_config()).clone();
+    custom_cfg.app_brand_name = "Beispielwerk ISMS".to_string();
+    custom_cfg.app_brand_logo_path = Some(svg_path.clone());
+    let custom_cfg = Arc::new(custom_cfg);
+
+    let mut custom_state = test_state(pool, custom_cfg.clone());
+    custom_state.brand_logo = ins_isms::state::load_brand_logo(Some(&svg_path));
+    assert!(custom_state.brand_logo.is_some());
+
+    let custom_app = build_router(custom_state);
+
+    let logo_ok = custom_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/brand-logo")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logo_ok.status(), StatusCode::OK);
+    assert_eq!(
+        logo_ok.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+    assert_eq!(
+        logo_ok
+            .headers()
+            .get(header::X_CONTENT_TYPE_OPTIONS)
+            .unwrap(),
+        "nosniff"
+    );
+    assert_eq!(
+        logo_ok.headers().get(header::CACHE_CONTROL).unwrap(),
+        "public, max-age=3600"
+    );
+
+    let dash_resp = custom_app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dash_resp.status(), StatusCode::OK);
+    let dash_html = String::from_utf8(
+        to_bytes(dash_resp.into_body(), 128 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(dash_html.contains("<title>Dashboard · Beispielwerk ISMS</title>"));
+    assert!(dash_html.contains("src=\"/brand-logo\""));
+    assert!(dash_html.contains("alt=\"Beispielwerk ISMS\""));
+    assert!(dash_html.contains(&expected_version));
 }

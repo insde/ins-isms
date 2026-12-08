@@ -178,6 +178,7 @@ pub async fn cheatsheet_html_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &CheatsheetTemplate {
             company_name,

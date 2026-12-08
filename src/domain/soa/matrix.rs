@@ -406,6 +406,7 @@ pub async fn list_soa_handler(
 
     render_page(
         &headers,
+        &state,
         shell,
         &SoaMatrixTemplate {
             frameworks,

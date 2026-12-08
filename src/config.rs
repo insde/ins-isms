@@ -11,6 +11,8 @@ use url::Url;
 const DEFAULT_MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 const HARD_MAX_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
 const MIN_SESSION_SECRET_BYTES: usize = 32;
+pub const DEFAULT_BRAND_NAME: &str = "ins-isms";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -75,6 +77,8 @@ pub struct Config {
     pub bind_addr: SocketAddr,
     pub app_base_url: Url,
     pub app_timezone: Tz,
+    pub app_brand_name: String,
+    pub app_brand_logo_path: Option<PathBuf>,
     pub database_url: String,
     pub migration_database_url: String,
     pub session_secret: Vec<u8>,
@@ -145,6 +149,10 @@ impl Config {
             key: "APP_TIMEZONE",
             reason: e.to_string(),
         })?;
+
+        let app_brand_name = lookup_trimmed(&lookup, "APP_BRAND_NAME")
+            .unwrap_or_else(|| DEFAULT_BRAND_NAME.to_string());
+        let app_brand_logo_path = lookup_trimmed(&lookup, "APP_BRAND_LOGO_PATH").map(PathBuf::from);
 
         let database_url = resolve_secret_required(&lookup, "DATABASE_URL")?;
         let migration_database_url = resolve_secret_optional(&lookup, "MIGRATION_DATABASE_URL")?
@@ -321,6 +329,8 @@ impl Config {
             bind_addr,
             app_base_url,
             app_timezone,
+            app_brand_name,
+            app_brand_logo_path,
             database_url,
             migration_database_url,
             session_secret,
@@ -473,5 +483,29 @@ mod tests {
 
         let cfg = Config::from_lookup(|k| env.get(k).cloned()).expect("config with _FILE");
         assert_eq!(cfg.session_secret.len(), 64);
+    }
+
+    #[test]
+    fn brand_config_defaults_and_trims_whitespace() {
+        let mut env = base_prod_env();
+        let cfg_default = Config::from_lookup(|k| env.get(k).cloned()).expect("default brand");
+        assert_eq!(cfg_default.app_brand_name, "ins-isms");
+        assert!(cfg_default.app_brand_logo_path.is_none());
+        assert_eq!(APP_VERSION, env!("CARGO_PKG_VERSION"));
+
+        env.insert("APP_BRAND_NAME", "   ".to_string());
+        env.insert("APP_BRAND_LOGO_PATH", "  \t ".to_string());
+        let cfg_empty = Config::from_lookup(|k| env.get(k).cloned()).expect("empty brand");
+        assert_eq!(cfg_empty.app_brand_name, "ins-isms");
+        assert!(cfg_empty.app_brand_logo_path.is_none());
+
+        env.insert("APP_BRAND_NAME", "  Muster GmbH ISMS  ".to_string());
+        env.insert("APP_BRAND_LOGO_PATH", " ./data/logo.svg ".to_string());
+        let cfg_custom = Config::from_lookup(|k| env.get(k).cloned()).expect("custom brand");
+        assert_eq!(cfg_custom.app_brand_name, "Muster GmbH ISMS");
+        assert_eq!(
+            cfg_custom.app_brand_logo_path,
+            Some(PathBuf::from("./data/logo.svg"))
+        );
     }
 }

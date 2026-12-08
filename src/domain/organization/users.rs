@@ -169,6 +169,7 @@ pub async fn list_users_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &UsersTemplate {
             users,
@@ -420,6 +421,7 @@ pub async fn account_handler(
     let shell = ShellContext::from_user(&user, "Mein Konto", "Nachweis & System", "settings");
     render_page(
         &headers,
+        &state,
         shell,
         &AccountTemplate {
             full_name: user.full_name,

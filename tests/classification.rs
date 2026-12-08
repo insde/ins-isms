@@ -29,6 +29,8 @@ fn test_config() -> Arc<Config> {
         bind_addr: "127.0.0.1:8080".parse::<SocketAddr>().unwrap(),
         app_base_url: Url::parse("http://localhost:8080").unwrap(),
         app_timezone: Berlin,
+        app_brand_name: "ins-isms".to_string(),
+        app_brand_logo_path: None,
         database_url: "postgres://unused".to_string(),
         migration_database_url: "postgres://unused".to_string(),
         session_secret: b"0123456789abcdef0123456789abcdef".to_vec(),
@@ -57,6 +59,7 @@ fn test_state(pool: PgPool, config: Arc<Config>) -> AppState {
         pool,
         config,
         storage: Arc::new(LocalBlobStorage::new(PathBuf::from("./target/test-blobs"))),
+        brand_logo: None,
     }
 }
 

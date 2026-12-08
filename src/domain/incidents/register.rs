@@ -384,6 +384,7 @@ pub async fn list_incidents_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &IncidentRegisterTemplate {
             rows,
@@ -434,7 +435,12 @@ pub async fn report_form_handler(
         "Betrieb (PDCA & NIS2)",
         "incidents",
     );
-    render_page(&headers, shell, &EmployeeReportTemplate { system_assets })
+    render_page(
+        &headers,
+        &state,
+        shell,
+        &EmployeeReportTemplate { system_assets },
+    )
 }
 
 pub async fn incident_drawer_handler(
@@ -581,6 +587,7 @@ pub async fn incident_detail_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &IncidentDetailTemplate {
             id,

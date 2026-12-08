@@ -110,5 +110,5 @@ pub async fn exports_hub_handler(
     };
 
     let ctx = ShellContext::from_user(&user, "Exporte & Import", "Nachweis & System", "exports");
-    render_page(&headers, ctx, &tmpl)
+    render_page(&headers, &state, ctx, &tmpl)
 }

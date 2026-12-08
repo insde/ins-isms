@@ -116,6 +116,7 @@ pub async fn edit_version_page_handler(
     let csrf_token = shell.csrf_token.clone();
     render_page(
         &headers,
+        &state,
         shell,
         &DocumentEditTemplate {
             csrf_token,

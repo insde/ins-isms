@@ -432,6 +432,7 @@ pub async fn list_audit_logs_handler(
     let shell = ShellContext::from_user(&user, "Audit-Log", "Nachweis & System", "audit_logs");
     render_page(
         &headers,
+        &state,
         shell,
         &AuditLogsTemplate {
             entries,

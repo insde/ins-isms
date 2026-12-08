@@ -423,6 +423,7 @@ pub async fn list_audits_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &AuditListTemplate {
             audits,
@@ -650,6 +651,7 @@ pub async fn audit_detail_handler(
     let csrf_token = shell.csrf_token.clone();
     render_page(
         &headers,
+        &state,
         shell,
         &AuditDetailTemplate {
             csrf_token,

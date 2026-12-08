@@ -435,6 +435,7 @@ pub async fn list_actions_handler(
 
     render_page(
         &headers,
+        &state,
         shell,
         &ActionsListTemplate {
             actions,
