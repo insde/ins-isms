@@ -14,7 +14,9 @@ use uuid::Uuid;
 use crate::{
     auth::rbac::{ClientIp, CurrentUser, ensure_owner_scope, forbid_auditor},
     db::begin_audited_tx,
-    domain::documents::{SourceType, VersionStatus, can_view_version, validate_external_url},
+    domain::documents::{
+        SourceType, VersionStatus, can_view_version, compare_version_numbers, validate_external_url,
+    },
     error::AppError,
     markdown::render_markdown_safe,
     pdf::{PdfDocumentMetadata, PdfRenderer, TypstCliRenderer},
@@ -56,6 +58,49 @@ pub async fn preview_markdown_handler(
     Ok(Html(html))
 }
 
+async fn ensure_editable_latest_draft(
+    pool: &sqlx::PgPool,
+    doc_id: Uuid,
+    version_id: Uuid,
+    status: VersionStatus,
+) -> Result<(), AppError> {
+    if status != VersionStatus::Draft {
+        return Err(AppError::Conflict(
+            "Nur eine Entwurfsversion im Status „Entwurf“ darf bearbeitet werden.".to_string(),
+        ));
+    }
+
+    let rows = sqlx::query(
+        "SELECT id, version_number, created_at FROM document_versions WHERE document_id = $1",
+    )
+    .bind(doc_id)
+    .fetch_all(pool)
+    .await?;
+
+    let latest_id = rows
+        .iter()
+        .max_by(|a, b| {
+            let va: &str = a.get("version_number");
+            let vb: &str = b.get("version_number");
+            let ca: DateTime<Utc> = a.get("created_at");
+            let cb: DateTime<Utc> = b.get("created_at");
+            let ia: Uuid = a.get("id");
+            let ib: Uuid = b.get("id");
+            compare_version_numbers(va, vb)
+                .then_with(|| ca.cmp(&cb))
+                .then_with(|| ia.cmp(&ib))
+        })
+        .map(|r| r.get::<Uuid, _>("id"));
+
+    if latest_id != Some(version_id) {
+        return Err(AppError::Conflict(
+            "Nur die neueste Entwurfsversion eines Dokuments darf bearbeitet werden.".to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
 pub async fn edit_version_page_handler(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -89,11 +134,7 @@ pub async fn edit_version_page_handler(
     ensure_owner_scope(&user, owner_unit_id, owner_user_id)?;
 
     let status = VersionStatus::from_str(row.get::<&str, _>("status"))?;
-    if matches!(status, VersionStatus::Approved | VersionStatus::Archived) {
-        return Err(AppError::Conflict(
-            "Freigegebene oder archivierte Versionen sind unveränderlich. Bitte legen Sie eine neue Entwurfsversion an.".to_string(),
-        ));
-    }
+    ensure_editable_latest_draft(&state.pool, doc_id, version_id, status).await?;
 
     let source_type = SourceType::from_str(row.get::<&str, _>("source_type"))?;
     let content_markdown: String = row.get("content_markdown");
@@ -255,12 +296,7 @@ pub async fn update_version_handler(
     ensure_owner_scope(&user, owner_unit_id, owner_user_id)?;
 
     let status = VersionStatus::from_str(row.get::<&str, _>("status"))?;
-    if matches!(status, VersionStatus::Approved | VersionStatus::Archived) {
-        return Err(AppError::Conflict(
-            "Freigegebene oder archivierte Versionen dürfen gemäß ISO 7.5.3 nicht verändert werden."
-                .to_string(),
-        ));
-    }
+    ensure_editable_latest_draft(&state.pool, doc_id, version_id, status).await?;
 
     let source_type = SourceType::from_str(row.get::<&str, _>("source_type"))?;
     let current_version_number: String = row.get("version_number");

@@ -1,4 +1,4 @@
-use std::{collections::HashMap, str::FromStr};
+use std::str::FromStr;
 
 use askama::Template;
 use axum::{
@@ -18,7 +18,7 @@ use crate::{
     db::begin_audited_tx,
     domain::documents::{
         DocType, SourceType, VersionStatus, can_edit_document, can_view_version,
-        next_version_number,
+        compare_version_numbers, next_version_number,
     },
     error::AppError,
     markdown::{is_valid_anchor_id, render_markdown_safe},
@@ -83,6 +83,12 @@ struct DocumentViewTemplate {
     selected_status_str: &'static str,
     selected_status_label: &'static str,
     selected_status_css: &'static str,
+    latest_version_id: Uuid,
+    latest_version_number: String,
+    latest_status_str: &'static str,
+    latest_status_label: &'static str,
+    latest_status_css: &'static str,
+    has_newer_version: bool,
     selected_approved_by: String,
     selected_approved_at: String,
     selected_change_summary: String,
@@ -128,6 +134,20 @@ pub fn extract_toc(markdown: &str) -> Vec<TocEntry> {
     }
 
     toc
+}
+
+fn sort_version_rows_desc(rows: &mut [sqlx::postgres::PgRow]) {
+    rows.sort_by(|a, b| {
+        let va: &str = a.get("version_number");
+        let vb: &str = b.get("version_number");
+        let ca: DateTime<Utc> = a.get("created_at");
+        let cb: DateTime<Utc> = b.get("created_at");
+        let ia: Uuid = a.get("id");
+        let ib: Uuid = b.get("id");
+        compare_version_numbers(vb, va)
+            .then_with(|| cb.cmp(&ca))
+            .then_with(|| ib.cmp(&ia))
+    });
 }
 
 pub async fn view_document_handler(
@@ -195,7 +215,7 @@ pub async fn view_document_handler(
         }
     }
 
-    let visible_rows: Vec<_> = version_rows
+    let mut visible_rows: Vec<_> = version_rows
         .into_iter()
         .filter(|r| {
             VersionStatus::from_str(r.get::<&str, _>("status"))
@@ -210,13 +230,19 @@ pub async fn view_document_handler(
         ));
     }
 
+    sort_version_rows_desc(&mut visible_rows);
+    let latest_row = &visible_rows[0];
+
     let selected_row = if let Some(requested_vid) = query.version {
         visible_rows
             .iter()
             .find(|r| r.get::<Uuid, _>("id") == requested_vid)
             .ok_or_else(|| AppError::NotFound("Dokumentversion nicht gefunden.".to_string()))?
     } else {
-        &visible_rows[0]
+        visible_rows
+            .iter()
+            .find(|r| r.get::<&str, _>("status") == "approved")
+            .unwrap_or(latest_row)
     };
 
     let owner_unit_id: Option<Uuid> = doc_row.get("owner_unit_id");
@@ -261,24 +287,12 @@ pub async fn view_document_handler(
         && selected_status == VersionStatus::Approved
         && user.role != Role::Auditor;
 
-    let mut chronological: Vec<(Uuid, DateTime<Utc>)> = visible_rows
-        .iter()
-        .map(|r| {
-            (
-                r.get::<Uuid, _>("id"),
-                r.get::<DateTime<Utc>, _>("created_at"),
-            )
-        })
-        .collect();
-    chronological.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-
-    let mut prev_by_id = HashMap::with_capacity(chronological.len());
-    for pair in chronological.windows(2) {
-        prev_by_id.insert(pair[1].0, pair[0].0);
-    }
+    let latest_vid: Uuid = latest_row.get("id");
+    let latest_status = VersionStatus::from_str(latest_row.get::<&str, _>("status"))?;
+    let has_newer_version = latest_vid != selected_vid;
 
     let mut versions = Vec::with_capacity(visible_rows.len());
-    for r in &visible_rows {
+    for (idx, r) in visible_rows.iter().enumerate() {
         let vid: Uuid = r.get("id");
         let st = VersionStatus::from_str(r.get::<&str, _>("status"))?;
         let approved_at: Option<DateTime<Utc>> = r.get("approved_at");
@@ -297,9 +311,8 @@ pub async fn view_document_handler(
                 .unwrap_or_else(|| "–".to_string()),
             created_at_label: created_at.format("%d.%m.%Y %H:%M").to_string(),
             is_selected: vid == selected_vid,
-            can_edit_version: can_edit
-                && matches!(st, VersionStatus::Draft | VersionStatus::InReview),
-            compare_prev_id: prev_by_id.get(&vid).copied(),
+            can_edit_version: can_edit && idx == 0 && st == VersionStatus::Draft,
+            compare_prev_id: visible_rows.get(idx + 1).map(|prev| prev.get("id")),
         });
     }
     let can_compare_versions = versions.len() >= 2;
@@ -352,6 +365,12 @@ pub async fn view_document_handler(
             selected_status_str: selected_status.as_str(),
             selected_status_label: selected_status.label(),
             selected_status_css: selected_status.badge_class(),
+            latest_version_id: latest_vid,
+            latest_version_number: latest_row.get("version_number"),
+            latest_status_str: latest_status.as_str(),
+            latest_status_label: latest_status.label(),
+            latest_status_css: latest_status.badge_class(),
+            has_newer_version,
             selected_approved_by: selected_row.get("approved_by_name"),
             selected_approved_at: selected_approved_at
                 .map(|d| d.format("%d.%m.%Y").to_string())
@@ -472,21 +491,32 @@ pub async fn derive_version_handler(
     let owner_user_id: Option<Uuid> = doc_row.get("owner_user_id");
     ensure_owner_scope(&user, owner_unit_id, owner_user_id)?;
 
-    let latest = sqlx::query(
+    let mut version_rows = sqlx::query(
         r#"
-        SELECT version_number, content_markdown, attached_file_key, original_filename, file_sha256, external_url
+        SELECT id, version_number, status, content_markdown, attached_file_key, original_filename, file_sha256, external_url, created_at
         FROM document_versions
         WHERE document_id = $1
-        ORDER BY created_at DESC
-        LIMIT 1
         "#,
     )
     .bind(doc_id)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Keine Basisversion gefunden.".to_string()))?;
+    .fetch_all(&state.pool)
+    .await?;
 
+    sort_version_rows_desc(&mut version_rows);
+    let latest = version_rows
+        .first()
+        .ok_or_else(|| AppError::NotFound("Keine Basisversion gefunden.".to_string()))?;
+
+    let latest_status = VersionStatus::from_str(latest.get::<&str, _>("status"))?;
     let current_ver: String = latest.get("version_number");
+    if matches!(
+        latest_status,
+        VersionStatus::Draft | VersionStatus::InReview
+    ) {
+        return Err(AppError::Conflict(format!(
+            "Es existiert bereits eine offene Entwurfsversion (v{current_ver}). Bitte bearbeiten oder prüfen Sie diese zuerst."
+        )));
+    }
     let new_ver = form
         .version_number
         .as_deref()
@@ -699,7 +729,7 @@ pub async fn diff_versions_handler(
         }
     }
 
-    let visible_rows: Vec<_> = version_rows
+    let mut visible_rows: Vec<_> = version_rows
         .into_iter()
         .filter(|r| {
             VersionStatus::from_str(r.get::<&str, _>("status"))
@@ -714,6 +744,8 @@ pub async fn diff_versions_handler(
                 .to_string(),
         ]));
     }
+
+    sort_version_rows_desc(&mut visible_rows);
 
     let to_row = if let Some(to_id) = query.to {
         visible_rows

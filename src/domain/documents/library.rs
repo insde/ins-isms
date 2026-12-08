@@ -17,8 +17,8 @@ use crate::{
     domain::{
         classification::assets::SelectOption,
         documents::{
-            DocType, SourceType, VersionStatus, can_edit_document, default_scope_markdown_template,
-            validate_external_url,
+            DocType, SourceType, VersionStatus, can_edit_document, compare_version_numbers,
+            default_scope_markdown_template, validate_external_url,
         },
         organization::profile::parse_optional_uuid,
     },
@@ -83,6 +83,8 @@ struct DocumentDrawerTemplate {
     doc: DocumentRowView,
     full_sha256: String,
     can_edit: bool,
+    latest_version_id: Uuid,
+    latest_status_str: &'static str,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -419,6 +421,7 @@ pub async fn document_drawer_handler(
     }
     .to_string();
 
+    let active_version_id: Uuid = row.get("version_id");
     let doc = DocumentRowView {
         id: row.get("id"),
         doc_code: row.get("doc_code"),
@@ -431,7 +434,7 @@ pub async fn document_drawer_handler(
         badge_css_class,
         owner_unit_name: row.get("owner_unit_name"),
         owner_user_name: row.get("owner_user_name"),
-        active_version_id: row.get("version_id"),
+        active_version_id,
         active_version_number: row.get("version_number"),
         active_status_label: version_status.label(),
         active_status_css: version_status.badge_class(),
@@ -454,10 +457,39 @@ pub async fn document_drawer_handler(
         can_edit,
     };
 
+    let (latest_version_id, latest_status_str) = if can_edit {
+        let all_versions = sqlx::query(
+            "SELECT id, version_number, status, created_at FROM document_versions WHERE document_id = $1",
+        )
+        .bind(doc_id)
+        .fetch_all(&state.pool)
+        .await?;
+        if let Some(latest) = all_versions.iter().max_by(|a, b| {
+            let va: &str = a.get("version_number");
+            let vb: &str = b.get("version_number");
+            let ca: DateTime<Utc> = a.get("created_at");
+            let cb: DateTime<Utc> = b.get("created_at");
+            let ia: Uuid = a.get("id");
+            let ib: Uuid = b.get("id");
+            compare_version_numbers(va, vb)
+                .then_with(|| ca.cmp(&cb))
+                .then_with(|| ia.cmp(&ib))
+        }) {
+            let st = VersionStatus::from_str(latest.get::<&str, _>("status"))?;
+            (latest.get("id"), st.as_str())
+        } else {
+            (active_version_id, version_status.as_str())
+        }
+    } else {
+        (active_version_id, version_status.as_str())
+    };
+
     render_template(&DocumentDrawerTemplate {
         doc,
         full_sha256,
         can_edit,
+        latest_version_id,
+        latest_status_str,
     })
 }
 

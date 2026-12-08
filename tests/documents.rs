@@ -1168,3 +1168,236 @@ async fn document_version_diff_renders_side_by_side_changes_and_enforces_visibil
         .unwrap();
     assert_eq!(auditor_resp.status(), StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn single_active_draft_descending_history_and_header_badges(pool: PgPool) {
+    let cfg = test_config();
+    seed_initial_data(&pool, &cfg).await.unwrap();
+    let app = build_router(test_state(pool.clone(), cfg.clone()));
+
+    let (iso_id, iso_cookie, iso_csrf) =
+        create_user_with_session(&pool, &cfg, "iso-ver@example.com", Role::Iso, None).await;
+
+    let level_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM classification_levels ORDER BY rank ASC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let doc_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO documents (doc_code, title, doc_type, source_type, classification_level_id, owner_user_id)
+        VALUES ('POL-VER-1', 'Versionierungs-Test', 'policy', 'markdown_editor', $1, $2)
+        RETURNING id
+        "#,
+    )
+    .bind(level_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let v0_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO document_versions (document_id, version_number, status, content_markdown, change_summary, author_id, created_at)
+        VALUES ($1, '0.0', 'draft', '# Altentwurf', 'Legacy-Entwurf', $2, NOW() - INTERVAL '2 hours')
+        RETURNING id
+        "#,
+    )
+    .bind(doc_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let v1_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO document_versions (document_id, version_number, status, content_markdown, change_summary, author_id, created_at)
+        VALUES ($1, '0.1', 'draft', '# Erstfassung', 'Erstfassung', $2, NOW() - INTERVAL '1 hour')
+        RETURNING id
+        "#,
+    )
+    .bind(doc_id)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // Solange v0.1 Entwurf ist, darf kein weiterer Entwurf abgeleitet werden
+    let blocked_derive = app
+        .clone()
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions"),
+            &iso_cookie,
+            &iso_csrf,
+            String::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(blocked_derive.status(), StatusCode::CONFLICT);
+
+    // v0.1 freigeben -> jetzt darf v0.2 abgeleitet werden
+    let approve_v1 = app
+        .clone()
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions/{v1_id}/approve"),
+            &iso_cookie,
+            &iso_csrf,
+            String::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(approve_v1.status(), StatusCode::OK);
+
+    let approved_view_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let approved_html = String::from_utf8(
+        to_bytes(approved_view_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(approved_html.contains("Neue Entwurfsversion ableiten"));
+    assert!(!approved_html.contains("Entwurf bearbeiten"));
+
+    let derive_v2 = app
+        .clone()
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions"),
+            &iso_cookie,
+            &iso_csrf,
+            String::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(derive_v2.status(), StatusCode::OK);
+
+    let v2_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM document_versions WHERE document_id = $1 AND version_number = '0.2'",
+    )
+    .bind(doc_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // Zweiter Ableitungsversuch bei offenem Entwurf v0.2 wird blockiert
+    let second_derive = app
+        .clone()
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions"),
+            &iso_cookie,
+            &iso_csrf,
+            String::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(second_derive.status(), StatusCode::CONFLICT);
+
+    // Ansicht zeigt v0.1 als aktiv, im Kopf aber zweites Badge für v0.2 und „Entwurf bearbeiten“
+    let view_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(view_resp.status(), StatusCode::OK);
+    let view_html = String::from_utf8(
+        to_bytes(view_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+
+    assert!(view_html.contains(&format!("/documents/{doc_id}?version={v2_id}")));
+    assert!(view_html.contains("v0.2 · Entwurf"));
+    assert!(view_html.contains(&format!("/documents/{doc_id}/versions/{v2_id}/edit")));
+    assert!(view_html.contains("Entwurf bearbeiten"));
+    assert!(!view_html.contains("Neue Entwurfsversion ableiten"));
+
+    // Versionshistorie absteigend: v0.2 vor v0.1 vor v0.0
+    let pos_v2 = view_html.find("<strong>v0.2</strong>").unwrap();
+    let pos_v1 = view_html.find("<strong>v0.1</strong>").unwrap();
+    let pos_v0 = view_html.find("<strong>v0.0</strong>").unwrap();
+    assert!(pos_v2 < pos_v1 && pos_v1 < pos_v0);
+
+    // Älterer Entwurf v0.0 hat keinen Bearbeiten-Link in der Tabelle und ist nicht editierbar
+    assert!(!view_html.contains(&format!("/documents/{doc_id}/versions/{v0_id}/edit")));
+
+    let edit_old_get = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}/versions/{v0_id}/edit"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edit_old_get.status(), StatusCode::CONFLICT);
+
+    let edit_old_post = app
+        .clone()
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions/{v0_id}"),
+            &iso_cookie,
+            &iso_csrf,
+            "content_markdown=Manipuliert".to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(edit_old_post.status(), StatusCode::CONFLICT);
+
+    // v0.2 zur Prüfung einreichen -> weiterhin kein neuer Entwurf und nicht mehr direkt editierbar
+    let submit_v2 = app
+        .clone()
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions/{v2_id}/submit-review"),
+            &iso_cookie,
+            &iso_csrf,
+            String::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(submit_v2.status(), StatusCode::OK);
+
+    let derive_while_review = app
+        .clone()
+        .oneshot(post_form(
+            &format!("/documents/{doc_id}/versions"),
+            &iso_cookie,
+            &iso_csrf,
+            String::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(derive_while_review.status(), StatusCode::CONFLICT);
+
+    let edit_review_get = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}/versions/{v2_id}/edit"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edit_review_get.status(), StatusCode::CONFLICT);
+}
