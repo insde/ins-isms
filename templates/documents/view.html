@@ -5,6 +5,9 @@
       <span class="badge {{ doc_type_badge_css }}">{{ doc_type_label }}</span>
       <span class="badge {{ badge_css_class }}">{{ level_code }}</span>
       <span class="badge {{ selected_status_css }}">v{{ selected_version_number }} · {{ selected_status_label }}</span>
+      {% if has_newer_version %}
+      <a class="badge {{ latest_status_css }}" href="/documents/{{ doc_id }}?version={{ latest_version_id }}" title="Neueste Version v{{ latest_version_number }} anzeigen" style="text-decoration:none;">v{{ latest_version_number }} · {{ latest_status_label }}</a>
+      {% endif %}
     </div>
     <h1 class="page-title">{{ title }}</h1>
     <p class="page-subtitle">{{ doc_type_label }} · {{ source_type_label }} · Einheit: {{ owner_unit_name }} · Verantwortlich: {{ owner_user_name }}</p>
@@ -13,20 +16,20 @@
     <a class="btn" href="/documents">Alle Dokumente</a>
     <button type="button" class="btn" data-copy-markdown="[{{ doc_code }}: {{ title.replace("[", "\\[").replace("]", "\\]") }}](/documents/{{ doc_id }})">Markdown-Link kopieren</button>
     <a class="btn" href="/documents/{{ doc_id }}/versions/{{ selected_version_id }}/export.pdf">ISO-7.5-PDF</a>
-    {% if can_edit && (selected_status_str == "draft" || selected_status_str == "in_review") %}
-    <a class="btn btn-primary" href="/documents/{{ doc_id }}/versions/{{ selected_version_id }}/edit">Bearbeiten</a>
+    {% if can_edit && latest_status_str == "draft" %}
+    <a class="btn btn-primary" href="/documents/{{ doc_id }}/versions/{{ latest_version_id }}/edit">Entwurf bearbeiten</a>
     {% endif %}
-    {% if can_edit && selected_status_str == "draft" %}
+    {% if can_edit && selected_status_str == "draft" && selected_version_id == latest_version_id %}
     <form method="post" action="/documents/{{ doc_id }}/versions/{{ selected_version_id }}/submit-review" class="inline-form">
       <button type="submit" class="btn">Zur Prüfung einreichen</button>
     </form>
     {% endif %}
-    {% if can_approve && (selected_status_str == "draft" || selected_status_str == "in_review") %}
+    {% if can_approve && (selected_status_str == "draft" || selected_status_str == "in_review") && selected_version_id == latest_version_id %}
     <form method="post" action="/documents/{{ doc_id }}/versions/{{ selected_version_id }}/approve" class="inline-form">
       <button type="submit" class="btn btn-primary">Freigeben</button>
     </form>
     {% endif %}
-    {% if can_edit %}
+    {% if can_edit && latest_status_str == "approved" %}
     <form method="post" action="/documents/{{ doc_id }}/versions" class="inline-form">
       <button type="submit" class="btn">Neue Entwurfsversion ableiten</button>
     </form>

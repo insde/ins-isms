@@ -301,6 +301,25 @@ pub fn next_version_number(current: &str) -> String {
     }
 }
 
+/// compares version numbers segment for each segment numerical (i. E. `0.2` < `0.10` < `1.0`).
+pub fn compare_version_numbers(a: &str, b: &str) -> std::cmp::Ordering {
+    let segs_a: Vec<&str> = a.trim().split('.').collect();
+    let segs_b: Vec<&str> = b.trim().split('.').collect();
+    let max_len = segs_a.len().max(segs_b.len());
+    for i in 0..max_len {
+        let sa = segs_a.get(i).copied().unwrap_or("0");
+        let sb = segs_b.get(i).copied().unwrap_or("0");
+        let ord = match (sa.parse::<u64>(), sb.parse::<u64>()) {
+            (Ok(na), Ok(nb)) => na.cmp(&nb),
+            _ => sa.cmp(sb),
+        };
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    a.trim().cmp(b.trim())
+}
+
 pub fn can_view_version(role: Role, status: VersionStatus) -> bool {
     match role {
         Role::Admin | Role::Iso | Role::Owner => true,
@@ -384,6 +403,14 @@ mod tests {
         assert_eq!(next_version_number("0.1"), "0.2");
         assert_eq!(next_version_number("1.0"), "1.1");
         assert_eq!(next_version_number("2.9"), "2.10");
+    }
+
+    #[test]
+    fn compares_version_numbers_numerically() {
+        use std::cmp::Ordering;
+        assert_eq!(compare_version_numbers("0.2", "0.10"), Ordering::Less);
+        assert_eq!(compare_version_numbers("1.0", "0.9"), Ordering::Greater);
+        assert_eq!(compare_version_numbers("1.2", "1.2"), Ordering::Equal);
     }
 
     #[test]

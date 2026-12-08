@@ -40,7 +40,10 @@
   <a class="btn btn-primary" href="/documents/{{ doc.id }}?version={{ doc.active_version_id }}">Dokument öffnen</a>
   <button type="button" class="btn" data-copy-markdown="[{{ doc.doc_code }}: {{ doc.title.replace("[", "\\[").replace("]", "\\]") }}](/documents/{{ doc.id }})">Markdown-Link kopieren</button>
   <a class="btn" href="/documents/{{ doc.id }}/versions/{{ doc.active_version_id }}/export.pdf">ISO-7.5-PDF</a>
-  {% if can_edit %}
+  {% if can_edit && latest_status_str == "draft" %}
+  <a class="btn" href="/documents/{{ doc.id }}/versions/{{ latest_version_id }}/edit">Entwurf bearbeiten</a>
+  {% endif %}
+  {% if can_edit && latest_status_str == "approved" %}
   <form method="post" action="/documents/{{ doc.id }}/versions" class="inline-form">
     <button type="submit" class="btn">Neue Entwurfsversion</button>
   </form>
