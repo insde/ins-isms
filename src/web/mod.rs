@@ -11,7 +11,9 @@ use axum::{
 
 use crate::{
     auth::rbac::{CurrentUser, Role, is_htmx_request},
+    config::APP_VERSION,
     error::AppError,
+    state::AppState,
 };
 
 #[derive(Debug, Clone)]
@@ -58,13 +60,16 @@ pub fn role_label(role: Role) -> &'static str {
 
 #[derive(Template)]
 #[template(path = "base.html")]
-struct BaseTemplate {
+struct BaseTemplate<'a> {
     title: String,
     section: String,
     active_nav: &'static str,
     user_name: String,
     user_role_label: &'static str,
     csrf_token: String,
+    brand_name: &'a str,
+    has_custom_brand_logo: bool,
+    app_version: &'static str,
     content: String,
 }
 
@@ -77,6 +82,7 @@ pub fn render_template<T: Template>(tpl: &T) -> Result<Html<String>, AppError> {
 
 pub fn render_page<T: Template>(
     headers: &HeaderMap,
+    state: &AppState,
     shell: ShellContext,
     content_tpl: &T,
 ) -> Result<Html<String>, AppError> {
@@ -95,6 +101,9 @@ pub fn render_page<T: Template>(
         user_name: shell.user_name,
         user_role_label: shell.user_role_label,
         csrf_token: shell.csrf_token,
+        brand_name: &state.config.app_brand_name,
+        has_custom_brand_logo: state.brand_logo.is_some(),
+        app_version: APP_VERSION,
         content: inner,
     }
     .render()

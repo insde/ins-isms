@@ -468,6 +468,7 @@ pub async fn list_risks_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &RiskRegisterTemplate {
             mode: mode.to_string(),

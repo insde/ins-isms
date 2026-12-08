@@ -282,6 +282,7 @@ pub async fn overview_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &OrganizationOverviewTemplate {
             profile,

@@ -1,10 +1,12 @@
 use axum::{
     body::Body,
-    extract::Path,
+    extract::{Path, State},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use rust_embed::RustEmbed;
+
+use crate::state::AppState;
 
 #[derive(RustEmbed)]
 #[folder = "static/"]
@@ -22,6 +24,35 @@ pub async fn static_asset_handler(Path(path): Path<String>) -> Response {
 
     let headers = resp.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+
+    resp
+}
+
+pub async fn brand_logo_handler(State(state): State<AppState>) -> Response {
+    let Some(logo) = state.brand_logo else {
+        return (
+            StatusCode::NOT_FOUND,
+            "Kein benutzerdefiniertes Logo konfiguriert",
+        )
+            .into_response();
+    };
+
+    let mut resp = Response::new(Body::from(logo.bytes));
+    *resp.status_mut() = StatusCode::OK;
+
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(logo.content_type),
+    );
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("public, max-age=3600"),

@@ -162,6 +162,7 @@ pub async fn matrix_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &LevelsTemplate {
             levels,

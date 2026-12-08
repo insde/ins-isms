@@ -33,6 +33,8 @@ fn base_config(seed_starter_content: bool, pdf_template_dir: Option<PathBuf>) ->
         bind_addr: "127.0.0.1:8080".parse::<SocketAddr>().unwrap(),
         app_base_url: Url::parse("https://isms.example.com").unwrap(),
         app_timezone: Berlin,
+        app_brand_name: "ins-isms".to_string(),
+        app_brand_logo_path: None,
         database_url: "postgres://unused".to_string(),
         migration_database_url: "postgres://unused".to_string(),
         session_secret: b"0123456789abcdef0123456789abcdef".to_vec(),
@@ -63,6 +65,7 @@ fn test_state(pool: PgPool, config: Arc<Config>) -> AppState {
         storage: Arc::new(LocalBlobStorage::new(PathBuf::from(
             "./target/test-blobs-m44",
         ))),
+        brand_logo: None,
     }
 }
 

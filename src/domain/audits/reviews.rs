@@ -161,6 +161,7 @@ pub async fn list_reviews_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &ReviewListTemplate {
             reviews,
@@ -195,6 +196,7 @@ pub async fn new_review_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &NewReviewTemplate {
             default_date,
@@ -319,6 +321,7 @@ pub async fn review_detail_handler(
     let shell = ShellContext::from_user(&user, &page_title, "Management-Bewertung", "audits");
     render_page(
         &headers,
+        &state,
         shell,
         &ReviewDetailTemplate {
             id: row.get("id"),

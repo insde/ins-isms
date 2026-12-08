@@ -354,6 +354,7 @@ pub async fn list_assets_handler(
     );
     render_page(
         &headers,
+        &state,
         shell,
         &InfoAssetsTemplate {
             assets,

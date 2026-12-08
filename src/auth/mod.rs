@@ -27,6 +27,7 @@ use crate::{
             generate_random_token, sign_session_id,
         },
     },
+    config::APP_VERSION,
     db::begin_audited_tx,
     error::AppError,
     state::AppState,
@@ -40,9 +41,12 @@ pub struct LoginQuery {
 
 #[derive(Template)]
 #[template(path = "login.html")]
-struct LoginTemplate {
+struct LoginTemplate<'a> {
     has_oidc: bool,
     has_error: bool,
+    brand_name: &'a str,
+    has_custom_brand_logo: bool,
+    app_version: &'static str,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,6 +73,9 @@ pub async fn login_page_handler(
     render_template(&LoginTemplate {
         has_oidc: state.config.oidc.is_some(),
         has_error: query.error.is_some(),
+        brand_name: &state.config.app_brand_name,
+        has_custom_brand_logo: state.brand_logo.is_some(),
+        app_version: APP_VERSION,
     })
 }
 

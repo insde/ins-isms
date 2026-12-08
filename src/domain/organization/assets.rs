@@ -379,6 +379,7 @@ pub async fn list_assets_handler(
         ShellContext::from_user(&user, "System-Assets", "Inventar & Schutzbedarf", "assets");
     render_page(
         &headers,
+        &state,
         shell,
         &AssetsTemplate {
             assets,

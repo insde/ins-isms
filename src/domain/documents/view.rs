@@ -331,6 +331,7 @@ pub async fn view_document_handler(
 
     render_page(
         &headers,
+        &state,
         shell,
         &DocumentViewTemplate {
             doc_id,
@@ -813,6 +814,7 @@ pub async fn diff_versions_handler(
 
     render_page(
         &headers,
+        &state,
         shell,
         &DocumentDiffTemplate {
             doc_id,

@@ -199,6 +199,7 @@ pub async fn dashboard_handler(
     let shell = ShellContext::from_user(&user, "Dashboard", "Übersicht", "dashboard");
     render_page(
         &headers,
+        &state,
         shell,
         &DashboardTemplate {
             company_name,

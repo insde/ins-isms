@@ -37,7 +37,7 @@ use crate::{
     },
     state::AppState,
     web::{
-        assets::static_asset_handler,
+        assets::{brand_logo_handler, static_asset_handler},
         middleware::{csrf_middleware, security_headers_middleware},
         palette::palette_search_handler,
     },
@@ -54,6 +54,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/static/{*path}", get(static_asset_handler))
+        .route("/brand-logo", get(brand_logo_handler))
         .route("/", get(dashboard_handler))
         .route("/search/palette", get(palette_search_handler))
         .route("/login", get(login_page_handler).post(login_submit_handler))

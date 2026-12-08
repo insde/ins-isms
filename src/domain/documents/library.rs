@@ -328,6 +328,7 @@ pub async fn list_documents_handler(
 
     render_page(
         &headers,
+        &state,
         shell,
         &DocumentsLibraryTemplate {
             documents,
@@ -495,6 +496,7 @@ pub async fn new_document_form_handler(
     let csrf_token = shell.csrf_token.clone();
     render_page(
         &headers,
+        &state,
         shell,
         &NewDocumentTemplate {
             csrf_token,
