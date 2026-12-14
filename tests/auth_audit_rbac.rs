@@ -939,3 +939,288 @@ async fn rendered_pages_omit_keyboard_shortcuts_and_kbd_badges(pool: PgPool) {
         );
     }
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn admin_can_change_user_email_invalidating_sessions_and_auditing(pool: PgPool) {
+    let cfg = test_config();
+    seed_initial_data(&pool, &cfg).await.unwrap();
+
+    let admin_id = insert_user(
+        &pool,
+        "admin-email@example.com",
+        "AdminPasswort123!",
+        Role::Admin,
+        None,
+    )
+    .await;
+    let target_id = insert_user(
+        &pool,
+        "alt@example.com",
+        "UserPasswort123!",
+        Role::Employee,
+        None,
+    )
+    .await;
+    let other_id = insert_user(
+        &pool,
+        "belegt@example.com",
+        "OtherPasswort123!",
+        Role::Owner,
+        None,
+    )
+    .await;
+
+    let (admin_sid, admin_csrf) = create_session(&pool, admin_id, None, None, 12)
+        .await
+        .unwrap();
+    let admin_cookie = format!(
+        "ins_session={}",
+        ins_isms::auth::session::sign_session_id(&admin_sid, &cfg.session_secret).unwrap()
+    );
+
+    let (target_sid, _) = create_session(&pool, target_id, None, None, 12)
+        .await
+        .unwrap();
+    let target_cookie = format!(
+        "ins_session={}",
+        ins_isms::auth::session::sign_session_id(&target_sid, &cfg.session_secret).unwrap()
+    );
+
+    let app = build_router(test_state(pool.clone(), cfg));
+
+    // Edit-Formular enthält editierbares E-Mail-Feld ohne disabled.
+    let edit_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/settings/users/{target_id}/edit"))
+                .header(header::COOKIE, &admin_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edit_resp.status(), StatusCode::OK);
+    let edit_html = String::from_utf8(
+        to_bytes(edit_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(edit_html.contains(r#"name="email""#));
+    assert!(!edit_html.contains(r#"id="user_email" name="email" type="email" required maxlength="255" value="alt@example.com" disabled"#));
+
+    // Nicht-Admins erhalten 403 Forbidden.
+    for (role, email) in [
+        (Role::Iso, "iso-rbac@example.com"),
+        (Role::Owner, "owner-rbac@example.com"),
+        (Role::Employee, "emp-rbac@example.com"),
+        (Role::Auditor, "aud-rbac@example.com"),
+    ] {
+        let uid = insert_user(&pool, email, "RbacPasswort123!", role, None).await;
+        let (sid, csrf) = create_session(&pool, uid, None, None, 12).await.unwrap();
+        let cookie = format!(
+            "ins_session={}",
+            ins_isms::auth::session::sign_session_id(&sid, &app_secret_for_test()).unwrap()
+        );
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/settings/users/{target_id}"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::ORIGIN, "http://localhost:8080")
+                    .header("x-csrf-token", &csrf)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(
+                        "email=hacked%40example.com&full_name=Test+User&role=employee",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "Rolle {role:?} darf E-Mail nicht ändern"
+        );
+    }
+
+    // Bereits vergebene E-Mail-Adresse liefert 422 Unprocessable Entity.
+    let dup_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/settings/users/{target_id}"))
+                .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, "http://localhost:8080")
+                .header("x-csrf-token", &admin_csrf)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "email=BELEGT%40EXAMPLE.COM&full_name=Test+User&role=employee",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dup_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Unveränderte E-Mail-Adresse (nur Großschreibung/Leerzeichen) ist ein No-Op für Sessions.
+    let noop_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/settings/users/{target_id}"))
+                .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, "http://localhost:8080")
+                .header("x-csrf-token", &admin_csrf)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "email=+ALT%40EXAMPLE.COM+&full_name=Test+User&role=employee",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(noop_resp.status(), StatusCode::SEE_OTHER);
+
+    let still_valid = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/account")
+                .header(header::COOKIE, &target_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(still_valid.status(), StatusCode::OK);
+
+    // Admin ändert E-Mail auf neue Adresse (normalisiert auf Kleinschreibung).
+    let update_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/settings/users/{target_id}"))
+                .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, "http://localhost:8080")
+                .header("x-csrf-token", &admin_csrf)
+                .header("hx-request", "true")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "email=+Neu.Name%40Example.COM+&full_name=Test+User&role=employee",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(update_resp.status(), StatusCode::OK);
+    let hx_trigger = update_resp
+        .headers()
+        .get("hx-trigger")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(hx_trigger.contains("Bestehende Sitzungen des Benutzers wurden beendet"));
+
+    // Bestehende Session des geänderten Benutzers wurde invalidiert.
+    let invalidated = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/")
+                .header(header::COOKIE, &target_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(invalidated.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        invalidated.headers().get(header::LOCATION).unwrap(),
+        &HeaderValue::from_static("/login")
+    );
+
+    // Login mit alter E-Mail schlägt fehl, Login mit neuer E-Mail gelingt.
+    let old_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/login")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "email=alt%40example.com&password=UserPasswort123!",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(old_login.status(), StatusCode::UNAUTHORIZED);
+
+    let new_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/login")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "email=neu.name%40example.com&password=UserPasswort123!",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(new_login.status(), StatusCode::SEE_OTHER);
+
+    // Audit-Log enthält old_values.email und new_values.email und Hash-Chain bleibt gültig.
+    let audit_row = sqlx::query(
+        r#"
+        SELECT old_values ->> 'email' AS old_email,
+               new_values ->> 'email' AS new_email
+        FROM audit_logs
+        WHERE entity_type = 'users'
+          AND entity_id = $1
+          AND action = 'users.updated'
+        ORDER BY id DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(target_id.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    use sqlx::Row;
+    assert_eq!(
+        audit_row.try_get::<String, _>("old_email").unwrap(),
+        "alt@example.com"
+    );
+    assert_eq!(
+        audit_row.try_get::<String, _>("new_email").unwrap(),
+        "neu.name@example.com"
+    );
+
+    // Anderer Benutzer bleibt unverändert.
+    let other_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(other_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(other_email, "belegt@example.com");
+
+    let chain_ok = verify_hash_chain(&pool).await.unwrap();
+    assert_eq!(chain_ok.first_broken_id, None);
+}
+
+fn app_secret_for_test() -> Vec<u8> {
+    b"0123456789abcdef0123456789abcdef".to_vec()
+}

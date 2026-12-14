@@ -50,6 +50,7 @@ struct UsersTemplate {
 #[template(path = "organization/user_form.html")]
 struct UserFormTemplate {
     is_edit: bool,
+    has_oidc: bool,
     action_url: String,
     submit_label: &'static str,
     email: String,
@@ -83,10 +84,35 @@ pub struct CreateUserForm {
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateUserForm {
+    pub email: String,
     pub full_name: String,
     pub role: String,
     pub organization_unit_id: Option<String>,
     pub expires_at: Option<String>,
+}
+
+fn normalize_and_validate_email(raw: &str) -> Result<String, AppError> {
+    let email = raw.trim().to_lowercase();
+    let Some((local, domain)) = email.split_once('@') else {
+        return Err(AppError::Validation(vec![
+            "Bitte eine gültige E-Mail-Adresse angeben.".to_string(),
+        ]));
+    };
+    if email.is_empty()
+        || email.len() > 255
+        || local.is_empty()
+        || domain.is_empty()
+        || domain.contains('@')
+        || !domain.contains('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || email.chars().any(char::is_whitespace)
+    {
+        return Err(AppError::Validation(vec![
+            "Bitte eine gültige E-Mail-Adresse angeben.".to_string(),
+        ]));
+    }
+    Ok(email)
 }
 
 async fn load_unit_options(state: &AppState) -> Result<Vec<SelectOption>, AppError> {
@@ -187,6 +213,7 @@ pub async fn new_user_form_handler(
     let units = load_unit_options(&state).await?;
     render_template(&UserFormTemplate {
         is_edit: false,
+        has_oidc: false,
         action_url: "/settings/users".to_string(),
         submit_label: "Benutzer anlegen",
         email: String::new(),
@@ -206,13 +233,8 @@ pub async fn create_user_handler(
     headers: HeaderMap,
     Form(form): Form<CreateUserForm>,
 ) -> Result<impl IntoResponse, AppError> {
-    let email = form.email.trim().to_ascii_lowercase();
+    let email = normalize_and_validate_email(&form.email)?;
     let full_name = form.full_name.trim().to_string();
-    if email.is_empty() || !email.contains('@') || email.len() > 255 {
-        return Err(AppError::Validation(vec![
-            "Bitte eine gültige E-Mail-Adresse angeben.".to_string(),
-        ]));
-    }
     if full_name.is_empty() || full_name.len() > 255 {
         return Err(AppError::Validation(vec![
             "Der vollständige Name darf nicht leer sein.".to_string(),
@@ -274,7 +296,12 @@ pub async fn edit_user_form_handler(
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
     let row = sqlx::query(
-        "SELECT email, full_name, role, organization_unit_id, expires_at FROM users WHERE id = $1",
+        r#"
+        SELECT email, full_name, role, organization_unit_id, expires_at,
+               (oidc_subject IS NOT NULL) AS has_oidc
+        FROM users
+        WHERE id = $1
+        "#,
     )
     .bind(id)
     .fetch_optional(&state.pool)
@@ -286,10 +313,12 @@ pub async fn edit_user_form_handler(
     let role: String = row.try_get("role")?;
     let unit_id: Option<Uuid> = row.try_get("organization_unit_id")?;
     let expires_at: Option<DateTime<Utc>> = row.try_get("expires_at")?;
+    let has_oidc: bool = row.try_get("has_oidc")?;
     let units = load_unit_options(&state).await?;
 
     render_template(&UserFormTemplate {
         is_edit: true,
+        has_oidc,
         action_url: format!("/settings/users/{id}"),
         submit_label: "Änderungen speichern",
         email,
@@ -312,6 +341,7 @@ pub async fn update_user_handler(
     Path(id): Path<Uuid>,
     Form(form): Form<UpdateUserForm>,
 ) -> Result<impl IntoResponse, AppError> {
+    let new_email = normalize_and_validate_email(&form.email)?;
     let full_name = form.full_name.trim().to_string();
     if full_name.is_empty() || full_name.len() > 255 {
         return Err(AppError::Validation(vec![
@@ -323,32 +353,98 @@ pub async fn update_user_handler(
     let expires_at = parse_optional_expires_at(form.expires_at.as_deref())?;
 
     let mut tx = begin_audited_tx(&state.pool, Some(user.id), Some(ip)).await?;
-    let res = sqlx::query(
+    let current = sqlx::query(
         r#"
-        UPDATE users
-        SET full_name = $1,
-            role = $2,
-            organization_unit_id = $3,
-            expires_at = $4,
-            updated_at = NOW()
-        WHERE id = $5
+        SELECT email, full_name, role, organization_unit_id, expires_at
+        FROM users
+        WHERE id = $1
+        FOR UPDATE
         "#,
     )
-    .bind(&full_name)
-    .bind(role.as_str())
-    .bind(unit_id)
-    .bind(expires_at)
     .bind(id)
-    .execute(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Benutzer nicht gefunden.".to_string()))?;
 
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound("Benutzer nicht gefunden.".to_string()));
+    let current_email: String = current.try_get("email")?;
+    let current_full_name: String = current.try_get("full_name")?;
+    let current_role: String = current.try_get("role")?;
+    let current_unit_id: Option<Uuid> = current.try_get("organization_unit_id")?;
+    let current_expires_at: Option<DateTime<Utc>> = current.try_get("expires_at")?;
+
+    let email_changed = current_email != new_email;
+    let other_fields_changed = current_full_name != full_name
+        || current_role != role.as_str()
+        || current_unit_id != unit_id
+        || current_expires_at != expires_at;
+
+    if email_changed {
+        let duplicate_exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE email = $1 AND id <> $2)")
+                .bind(&new_email)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if duplicate_exists {
+            return Err(AppError::Validation(vec![
+                "Diese E-Mail-Adresse wird bereits von einem anderen Benutzer verwendet."
+                    .to_string(),
+            ]));
+        }
     }
+
+    if email_changed || other_fields_changed {
+        let res = sqlx::query(
+            r#"
+            UPDATE users
+            SET email = $1,
+                full_name = $2,
+                role = $3,
+                organization_unit_id = $4,
+                expires_at = $5,
+                updated_at = NOW()
+            WHERE id = $6
+            "#,
+        )
+        .bind(&new_email)
+        .bind(&full_name)
+        .bind(role.as_str())
+        .bind(unit_id)
+        .bind(expires_at)
+        .bind(id)
+        .execute(&mut *tx)
+        .await;
+
+        if let Err(err) = res {
+            if let sqlx::Error::Database(ref db_err) = err
+                && db_err.is_unique_violation()
+            {
+                return Err(AppError::Validation(vec![
+                    "Diese E-Mail-Adresse wird bereits von einem anderen Benutzer verwendet."
+                        .to_string(),
+                ]));
+            }
+            return Err(AppError::Database(err));
+        }
+    }
+
+    // alle Sessions des users löschen
+    if email_changed {
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
     tx.commit().await?;
 
     let resp = hx_redirect_or_303(&headers, "/settings/users");
-    Ok(with_toast(resp, "success", "Benutzer aktualisiert."))
+    let toast_msg = if email_changed {
+        "E-Mail-Adresse aktualisiert. Bestehende Sitzungen des Benutzers wurden beendet."
+    } else {
+        "Benutzer aktualisiert."
+    };
+    Ok(with_toast(resp, "success", toast_msg))
 }
 
 pub async fn deactivate_user_handler(

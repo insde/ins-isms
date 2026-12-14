@@ -2,7 +2,13 @@
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="form-group">
     <label class="form-label" for="user_email">E-Mail-Adresse</label>
-    <input class="input" id="user_email" name="email" type="email" required value="{{ email }}" {% if is_edit %}disabled{% endif %}>
+    <input class="input" id="user_email" name="email" type="email" required maxlength="255" value="{{ email }}">
+    {% if is_edit %}
+    <small class="muted">Bei Änderung der E-Mail-Adresse werden alle aktiven Sitzungen des Benutzers beendet.</small>
+    {% if has_oidc %}
+    <small class="muted">Hinweis: Bei OIDC-Verknüpfung erfolgt der Login primär über das <code>oidc_subject</code> des Identity Providers.</small>
+    {% endif %}
+    {% endif %}
   </div>
   <div class="form-group">
     <label class="form-label" for="user_full_name">Vollständiger Name</label>
