@@ -6,7 +6,7 @@
   <title>{{ title }} · {{ brand_name }}</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" defer></script>
-  <script src="/static/keyboard.js" defer></script>
+  <script src="/static/app.js" defer></script>
   <script src="/static/markdown_editor.js" defer></script>
 </head>
 <body hx-headers='{"X-CSRF-Token":"{{ csrf_token }}"}'>
@@ -78,7 +78,6 @@
       <div class="topbar-actions">
         <button type="button" class="palette-trigger" id="palette-open">
           <span>Suche &amp; Schnellaktionen…</span>
-          <kbd>Ctrl+K</kbd>
         </button>
         <button type="button" class="btn btn-sm theme-toggle" id="theme-toggle" aria-label="Farbschema umschalten">Dunkel</button>
         <a class="user-badge" href="/account" title="Mein Konto &amp; Passwort">{{ user_name }} · <strong>{{ user_role_label }}</strong></a>
@@ -99,7 +98,7 @@
 <aside class="detail-drawer" id="detail-drawer" aria-label="Detailansicht">
   <div class="drawer-header">
     <h2 class="drawer-title" id="drawer-title">Details</h2>
-    <button type="button" class="btn btn-sm" id="drawer-close" aria-label="Schließen">Schließen <kbd>Esc</kbd></button>
+    <button type="button" class="btn btn-sm" id="drawer-close" aria-label="Schließen">Schließen</button>
   </div>
   <div class="drawer-body" id="drawer-body"></div>
 </aside>
@@ -112,13 +111,8 @@
            hx-get="/search/palette"
            hx-trigger="input changed delay:150ms, focus"
            hx-target="#palette-results">
-    <kbd>Esc</kbd>
   </div>
   <ul class="palette-list" id="palette-results"></ul>
-  <div class="palette-foot">
-    <span><kbd>Ctrl+K</kbd> Öffnen/Schließen</span>
-    <span><kbd>j</kbd> / <kbd>k</kbd> Zeilen · <kbd>Enter</kbd> Details</span>
-  </div>
 </dialog>
 
 <div id="toast-container" class="toast-container" aria-live="polite"></div>

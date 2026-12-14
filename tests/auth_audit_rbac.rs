@@ -844,3 +844,98 @@ async fn branding_and_brand_logo_endpoint_support_custom_and_fallback_modes(pool
     assert!(dash_html.contains("alt=\"Beispielwerk ISMS\""));
     assert!(dash_html.contains(&expected_version));
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rendered_pages_omit_keyboard_shortcuts_and_kbd_badges(pool: PgPool) {
+    let cfg = test_config();
+    seed_initial_data(&pool, &cfg).await.unwrap();
+
+    let user_id = insert_user(
+        &pool,
+        "ui-nokbd@example.com",
+        "NoKbdPasswort123!",
+        Role::Admin,
+        None,
+    )
+    .await;
+    let (sid, _) = create_session(&pool, user_id, None, None, 12)
+        .await
+        .unwrap();
+    let cookie = format!(
+        "ins_session={}",
+        ins_isms::auth::session::sign_session_id(&sid, &cfg.session_secret).unwrap()
+    );
+
+    let app = build_router(test_state(pool, cfg));
+
+    let js_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/static/app.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(js_resp.status(), StatusCode::OK);
+    let js_body = String::from_utf8(
+        to_bytes(js_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(!js_body.contains("keydown"));
+    assert!(js_body.contains("showToast"));
+    assert!(js_body.contains("data-copy-markdown"));
+
+    for path in [
+        "/",
+        "/organization",
+        "/organization/assets",
+        "/settings/users",
+        "/classification/assets",
+        "/documents",
+        "/risks",
+        "/actions",
+        "/incidents",
+        "/audits",
+        "/audit-logs",
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(path)
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "GET {path} fehlgeschlagen");
+        let html = String::from_utf8(
+            to_bytes(resp.into_body(), 256 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(!html.contains("<kbd"), "{path} enthält noch <kbd>");
+        assert!(
+            !html.contains("data-shortcut="),
+            "{path} enthält noch data-shortcut"
+        );
+        assert!(
+            !html.contains("keyboard.js"),
+            "{path} referenziert noch keyboard.js"
+        );
+        assert!(
+            html.contains("/static/app.js"),
+            "{path} bindet /static/app.js nicht ein"
+        );
+    }
+}

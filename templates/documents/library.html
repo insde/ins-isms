@@ -5,8 +5,8 @@
   </div>
   {% if can_create %}
   <div class="toolbar-group">
-    <a class="btn btn-primary" data-shortcut="c" href="/documents/new">
-      Neues Dokument <kbd>c</kbd>
+    <a class="btn btn-primary" href="/documents/new">
+      Neues Dokument
     </a>
   </div>
   {% endif %}
@@ -47,11 +47,6 @@
       </label>
       <button type="submit" class="btn btn-sm">Filtern</button>
     </form>
-    <div class="kbd-hint-bar">
-      <span><kbd>j</kbd>/<kbd>k</kbd> Navigieren</span>
-      <span><kbd>Enter</kbd> Details</span>
-      {% if can_create %}<span><kbd>c</kbd> Neu</span>{% endif %}
-    </div>
   </div>
 
   <div class="table-scroll">

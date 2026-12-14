@@ -5,7 +5,7 @@ use axum::{
     Form,
     extract::{Path, Query, State},
     http::HeaderMap,
-    response::{IntoResponse, Redirect},
+    response::IntoResponse,
 };
 use chrono::{NaiveDate, Utc};
 use serde::Deserialize;
@@ -13,7 +13,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{
-    auth::rbac::{ClientIp, CurrentUser, Role, forbid_auditor, is_htmx_request},
+    auth::rbac::{ClientIp, CurrentUser, Role, forbid_auditor},
     db::begin_audited_tx,
     domain::actions::{
         ActionPriority, ActionSourceType, ActionStatus, RecurrenceInterval,
@@ -22,7 +22,7 @@ use crate::{
     },
     error::AppError,
     state::AppState,
-    web::{ShellContext, render_page, render_template},
+    web::{ShellContext, hx_redirect_or_303, render_page, render_template, with_toast},
 };
 
 #[derive(Debug, Clone)]
@@ -610,10 +610,11 @@ pub async fn create_action_handler(
 
     tx.commit().await?;
 
-    if is_htmx_request(&headers) {
-        return Ok(([("HX-Redirect", "/actions")], "").into_response());
-    }
-    Ok(Redirect::to("/actions").into_response())
+    Ok(with_toast(
+        hx_redirect_or_303(&headers, "/actions"),
+        "success",
+        "Maßnahme angelegt.",
+    ))
 }
 
 pub async fn action_drawer_handler(
@@ -880,10 +881,11 @@ pub async fn update_action_handler(
 
     tx.commit().await?;
 
-    if is_htmx_request(&headers) {
-        return Ok(([("HX-Redirect", "/actions")], "").into_response());
-    }
-    Ok(Redirect::to("/actions").into_response())
+    Ok(with_toast(
+        hx_redirect_or_303(&headers, "/actions"),
+        "success",
+        &format!("Maßnahme aktualisiert ({}).", target_status.label()),
+    ))
 }
 
 pub async fn quick_status_handler(
@@ -950,10 +952,11 @@ pub async fn quick_status_handler(
 
     tx.commit().await?;
 
-    if is_htmx_request(&headers) {
-        return Ok(([("HX-Redirect", "/actions")], "").into_response());
-    }
-    Ok(Redirect::to("/actions").into_response())
+    Ok(with_toast(
+        hx_redirect_or_303(&headers, "/actions"),
+        "success",
+        &format!("Status wurde auf „{}“ gesetzt.", target_status.label()),
+    ))
 }
 
 pub async fn quick_assign_handler(
@@ -989,8 +992,9 @@ pub async fn quick_assign_handler(
 
     tx.commit().await?;
 
-    if is_htmx_request(&headers) {
-        return Ok(([("HX-Redirect", "/actions")], "").into_response());
-    }
-    Ok(Redirect::to("/actions").into_response())
+    Ok(with_toast(
+        hx_redirect_or_303(&headers, "/actions"),
+        "success",
+        "Zuweisung aktualisiert.",
+    ))
 }

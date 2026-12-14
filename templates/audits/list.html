@@ -6,8 +6,8 @@
   <div class="toolbar-group">
     <a class="btn btn-sm" href="/management-reviews">Management-Bewertung (ISO 9.3)</a>
     {% if can_manage %}
-    <button type="button" class="btn btn-primary btn-sm" data-shortcut="n"
-            hx-get="/audits/new" hx-target="#drawer-body">+ Neues Audit <kbd>n</kbd></button>
+    <button type="button" class="btn btn-primary btn-sm"
+            hx-get="/audits/new" hx-target="#drawer-body">+ Neues Audit</button>
     {% endif %}
   </div>
 </div>
@@ -49,10 +49,6 @@
       <a class="btn btn-sm" href="/audits" hx-get="/audits" hx-target="#main-content" hx-push-url="true">Zurücksetzen</a>
       {% endif %}
     </form>
-    <div class="kbd-hint-bar">
-      <span><kbd>j</kbd>/<kbd>k</kbd> Navigieren</span>
-      <span><kbd>Enter</kbd> Kurzansicht</span>
-    </div>
   </div>
 
   <div class="table-scroll">

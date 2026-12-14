@@ -1,18 +1,19 @@
 use axum::{
     extract::{Path, State},
     http::HeaderMap,
-    response::{IntoResponse, Redirect},
+    response::IntoResponse,
 };
 use chrono::{Duration, Utc};
 use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{
-    auth::rbac::{ClientIp, CurrentUser, Role, forbid_auditor, is_htmx_request},
+    auth::rbac::{ClientIp, CurrentUser, Role, forbid_auditor},
     db::begin_audited_tx,
     domain::actions::next_action_reference_code,
     error::AppError,
     state::AppState,
+    web::{hx_redirect_or_303, with_toast},
 };
 
 pub async fn create_incident_capa_handler(
@@ -97,10 +98,11 @@ pub async fn create_incident_capa_handler(
 
     tx.commit().await?;
 
-    if is_htmx_request(&headers) {
-        return Ok(([("HX-Redirect", "/actions?source_type=incident_capa")], "").into_response());
-    }
-    Ok(Redirect::to("/actions?source_type=incident_capa").into_response())
+    Ok(with_toast(
+        hx_redirect_or_303(&headers, "/actions?source_type=incident_capa"),
+        "success",
+        "CAPA-Maßnahme zum Vorfall angelegt.",
+    ))
 }
 
 pub async fn create_finding_capa_handler(
@@ -191,8 +193,9 @@ pub async fn create_finding_capa_handler(
 
     tx.commit().await?;
 
-    if is_htmx_request(&headers) {
-        return Ok(([("HX-Redirect", "/actions?source_type=audit_finding")], "").into_response());
-    }
-    Ok(Redirect::to("/actions?source_type=audit_finding").into_response())
+    Ok(with_toast(
+        hx_redirect_or_303(&headers, "/actions?source_type=audit_finding"),
+        "success",
+        "CAPA-Maßnahme zur Feststellung angelegt.",
+    ))
 }
