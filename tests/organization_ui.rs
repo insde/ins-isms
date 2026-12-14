@@ -97,11 +97,7 @@ async fn static_assets_and_dual_mode_shell_work(pool: PgPool) {
     seed_initial_data(&pool, &cfg).await.unwrap();
     let app = build_router(test_state(pool.clone(), cfg.clone()));
 
-    for path in [
-        "/static/app.css",
-        "/static/keyboard.js",
-        "/static/htmx.min.js",
-    ] {
+    for path in ["/static/app.css", "/static/app.js", "/static/htmx.min.js"] {
         let resp = app
             .clone()
             .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())

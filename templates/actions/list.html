@@ -5,8 +5,8 @@
   </div>
   <div class="toolbar-group">
     {% if can_create %}
-    <button type="button" class="btn btn-primary btn-sm" data-shortcut="c"
-            hx-get="/actions/new" hx-target="#drawer-body">+ Neue Maßnahme <kbd>c</kbd></button>
+    <button type="button" class="btn btn-primary btn-sm"
+            hx-get="/actions/new" hx-target="#drawer-body">+ Neue Maßnahme</button>
     {% endif %}
   </div>
 </div>
@@ -60,13 +60,6 @@
       <input class="input" type="search" name="q" value="{{ filter_q }}" placeholder="Code oder Titel suchen…">
       <button type="submit" class="btn btn-sm">Filtern</button>
     </form>
-
-    <div class="kbd-hint-bar">
-      <span><kbd>j</kbd>/<kbd>k</kbd> Navigieren</span>
-      <span><kbd>s</kbd> Status</span>
-      <span><kbd>a</kbd> Zuweisen</span>
-      <span><kbd>Enter</kbd> Details</span>
-    </div>
   </div>
 
   <div class="table-scroll">
@@ -123,18 +116,18 @@
           <td>
             <div class="toolbar-group" style="gap: 0.25rem;">
               {% if a.needs_verification_modal %}
-              <button type="button" class="btn btn-sm" data-shortcut="s"
+              <button type="button" class="btn btn-sm"
                       hx-get="/actions/{{ a.id }}/verify-modal"
-                      hx-target="#drawer-body">Wirksamkeit <kbd>s</kbd></button>
+                      hx-target="#drawer-body">Wirksamkeit</button>
               {% else %}
               <form method="post" action="/actions/{{ a.id }}/status" hx-post="/actions/{{ a.id }}/status" class="inline-form">
                 <input type="hidden" name="status" value="{{ a.next_status_str }}">
-                <button type="submit" class="btn btn-sm" data-shortcut="s">Status <kbd>s</kbd></button>
+                <button type="submit" class="btn btn-sm">Status</button>
               </form>
               {% endif %}
-              <button type="button" class="btn btn-sm" data-shortcut="a"
+              <button type="button" class="btn btn-sm"
                       hx-get="/actions/{{ a.id }}/drawer"
-                      hx-target="#drawer-body">Zuweisen <kbd>a</kbd></button>
+                      hx-target="#drawer-body">Zuweisen</button>
             </div>
           </td>
           {% endif %}

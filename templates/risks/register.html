@@ -7,8 +7,8 @@
     <a class="btn btn-sm" href="/risks/export.csv?delimiter=semicolon">CSV (Excel)</a>
     <a class="btn btn-sm" href="/risks/export.pdf">RTP-PDF exportieren</a>
     {% if can_create %}
-    <button type="button" class="btn btn-primary btn-sm" data-shortcut="n"
-            hx-get="/risks/new" hx-target="#drawer-body">+ Neues Risikoszenario <kbd>n</kbd></button>
+    <button type="button" class="btn btn-primary btn-sm"
+            hx-get="/risks/new" hx-target="#drawer-body">+ Neues Risikoszenario</button>
     {% endif %}
   </div>
 </div>
@@ -132,14 +132,6 @@
       <input class="input" type="search" name="q" value="{{ filter_q }}" placeholder="Code, Titel oder Owner…">
       <button type="submit" class="btn btn-sm">Filtern</button>
     </form>
-
-    <div class="kbd-hint-bar">
-      <span><kbd>j</kbd>/<kbd>k</kbd> Wählen</span>
-      <span><kbd>Enter</kbd> Details</span>
-      {% if can_create %}
-      <span><kbd>n</kbd> Neu</span>
-      {% endif %}
-    </div>
   </div>
 
   <div class="table-scroll">

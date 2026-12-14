@@ -5,8 +5,8 @@
   </div>
   {% if can_create %}
   <div class="toolbar-group">
-    <button type="button" class="btn btn-primary" data-shortcut="c" hx-get="/organization/assets/new" hx-target="#drawer-body">
-      Neues System-Asset <kbd>c</kbd>
+    <button type="button" class="btn btn-primary" hx-get="/organization/assets/new" hx-target="#drawer-body">
+      Neues System-Asset
     </button>
   </div>
   {% endif %}
@@ -37,11 +37,6 @@
       </select>
       <button type="submit" class="btn btn-sm">Filtern</button>
     </form>
-    <div class="kbd-hint-bar">
-      <span><kbd>j</kbd>/<kbd>k</kbd> Navigieren</span>
-      <span><kbd>Enter</kbd> Details</span>
-      {% if can_create %}<span><kbd>c</kbd> Neu</span>{% endif %}
-    </div>
   </div>
 
   <div class="table-scroll">

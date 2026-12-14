@@ -82,7 +82,6 @@ struct SoaMatrixTemplate {
     filter_q: String,
     kpis: SoaKpis,
     groups: Vec<SoaDomainGroup>,
-    is_auditor: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -416,7 +415,6 @@ pub async fn list_soa_handler(
             filter_q,
             kpis,
             groups,
-            is_auditor: user.role == Role::Auditor,
         },
     )
 }

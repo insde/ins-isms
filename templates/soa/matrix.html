@@ -18,15 +18,6 @@
     </a>
     {% endfor %}
   </div>
-  <div class="kbd-hint-bar">
-    <span><kbd>j</kbd>/<kbd>k</kbd> Wählen</span>
-    <span><kbd>Enter</kbd> Details</span>
-    {% if !is_auditor %}
-    <span><kbd>s</kbd> Status</span>
-    <span><kbd>a</kbd> Anwendbarkeit</span>
-    <span><kbd>e</kbd> Nachweis</span>
-    {% endif %}
-  </div>
 </div>
 
 <section class="kpi-grid" style="margin-bottom: 1.25rem;">
@@ -144,23 +135,23 @@
           <td>
             {% if row.can_edit %}
             <div class="toolbar-group">
-              <button type="button" class="btn btn-sm" data-shortcut="s"
-                      title="Status weiterschalten (s)"
-                      hx-post="/soa/{{ row.soa_id }}/cycle-status">Status <kbd>s</kbd></button>
+              <button type="button" class="btn btn-sm"
+                      title="Status weiterschalten"
+                      hx-post="/soa/{{ row.soa_id }}/cycle-status">Status</button>
               {% if row.is_applicable %}
-              <button type="button" class="btn btn-sm" data-shortcut="a"
-                      title="Auf Nicht anwendbar setzen (a)"
+              <button type="button" class="btn btn-sm"
+                      title="Auf Nicht anwendbar setzen"
                       hx-get="/soa/{{ row.soa_id }}/applicability-modal"
-                      hx-target="#drawer-body">N/A <kbd>a</kbd></button>
+                      hx-target="#drawer-body">N/A</button>
               {% else %}
-              <button type="button" class="btn btn-sm" data-shortcut="a"
-                      title="Als anwendbar markieren (a)"
-                      hx-post="/soa/{{ row.soa_id }}/toggle-applicability">Aktiv <kbd>a</kbd></button>
+              <button type="button" class="btn btn-sm"
+                      title="Als anwendbar markieren"
+                      hx-post="/soa/{{ row.soa_id }}/toggle-applicability">Aktiv</button>
               {% endif %}
-              <button type="button" class="btn btn-sm" data-shortcut="e"
-                      title="Nachweis hinzufügen (e)"
+              <button type="button" class="btn btn-sm"
+                      title="Nachweis hinzufügen"
                       hx-get="/soa/{{ row.soa_id }}/evidences/new"
-                      hx-target="#drawer-body">+ Nachweis <kbd>e</kbd></button>
+                      hx-target="#drawer-body">+ Nachweis</button>
             </div>
             {% else %}
             <span class="muted">Nur Lesen</span>
