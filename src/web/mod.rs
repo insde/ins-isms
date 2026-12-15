@@ -70,6 +70,7 @@ struct BaseTemplate<'a> {
     brand_name: &'a str,
     has_custom_brand_logo: bool,
     app_version: &'static str,
+    doc_link_format: &'a str,
     content: String,
 }
 
@@ -104,6 +105,7 @@ pub fn render_page<T: Template>(
         brand_name: &state.config.app_brand_name,
         has_custom_brand_logo: state.brand_logo.is_some(),
         app_version: APP_VERSION,
+        doc_link_format: &state.config.app_doc_link_format,
         content: inner,
     }
     .render()
@@ -138,5 +140,100 @@ pub fn hx_redirect_or_303(headers: &HeaderMap, target: &str) -> axum::response::
         resp
     } else {
         axum::response::Redirect::to(target).into_response()
+    }
+}
+
+fn escape_markdown_link_text(text: &str) -> String {
+    text.replace('[', "\\[").replace(']', "\\]")
+}
+
+
+pub fn format_doc_markdown_link(
+    template: &str,
+    code: Option<&str>,
+    title: &str,
+    url: &str,
+) -> String {
+    let escaped_title = escape_markdown_link_text(title);
+    let Some(code_val) = code.map(str::trim).filter(|c| !c.is_empty()) else {
+        return format!("[{escaped_title}]({url})");
+    };
+    let escaped_code = escape_markdown_link_text(code_val);
+    let effective_template = if template.trim().is_empty() {
+        crate::config::DEFAULT_DOC_LINK_FORMAT
+    } else {
+        template
+    };
+
+    let mut out = String::with_capacity(
+        effective_template.len() + escaped_code.len() + escaped_title.len() + url.len(),
+    );
+    let mut rest = effective_template;
+    while let Some(idx) = rest.find('{') {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx..];
+        if let Some(rem) = after.strip_prefix("{code}") {
+            out.push_str(&escaped_code);
+            rest = rem;
+        } else if let Some(rem) = after.strip_prefix("{title}") {
+            out.push_str(&escaped_title);
+            rest = rem;
+        } else if let Some(rem) = after.strip_prefix("{url}") {
+            out.push_str(url);
+            rest = rem;
+        } else {
+            out.push('{');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_doc_markdown_link_supports_custom_template_fallback_and_escaping() {
+        assert_eq!(
+            format_doc_markdown_link(
+                "[{code}: {title}]({url})",
+                Some("POL-001"),
+                "Leitlinie [Entwurf]",
+                "/documents/abc",
+            ),
+            r"[POL-001: Leitlinie \[Entwurf\]](/documents/abc)"
+        );
+
+        assert_eq!(
+            format_doc_markdown_link(
+                "[**`{code}:`** {title}]({url})",
+                Some("RBK-001"),
+                "3. Verbindliche Systemhärtung",
+                "/documents/abc#systemhaertung",
+            ),
+            "[**`RBK-001:`** 3. Verbindliche Systemhärtung](/documents/abc#systemhaertung)"
+        );
+
+        assert_eq!(
+            format_doc_markdown_link(
+                "[**`{code}:`** {title}]({url})",
+                None,
+                "Abschnitt [1]",
+                "/documents/abc#sec-1",
+            ),
+            r"[Abschnitt \[1\]](/documents/abc#sec-1)"
+        );
+
+        assert_eq!(
+            format_doc_markdown_link(
+                "[**`{code}:`** {title}]({url})",
+                Some("   "),
+                "Ohne Code",
+                "/documents/abc",
+            ),
+            "[Ohne Code](/documents/abc)"
+        );
     }
 }

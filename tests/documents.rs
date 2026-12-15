@@ -30,6 +30,7 @@ fn test_config() -> Arc<Config> {
         app_timezone: Berlin,
         app_brand_name: "ins-isms".to_string(),
         app_brand_logo_path: None,
+        app_doc_link_format: ins_isms::config::DEFAULT_DOC_LINK_FORMAT.to_string(),
         database_url: "postgres://unused".to_string(),
         migration_database_url: "postgres://unused".to_string(),
         session_secret: b"0123456789abcdef0123456789abcdef".to_vec(),
@@ -1400,4 +1401,100 @@ async fn single_active_draft_descending_history_and_header_badges(pool: PgPool) 
         .await
         .unwrap();
     assert_eq!(edit_review_get.status(), StatusCode::CONFLICT);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn custom_doc_link_format_renders_on_body_and_document_copy_buttons(pool: PgPool) {
+    let mut cfg = (*test_config()).clone();
+    cfg.app_doc_link_format = "[**`{code}:`** {title}]({url})".to_string();
+    let cfg = Arc::new(cfg);
+
+    seed_initial_data(&pool, &cfg).await.unwrap();
+    let (iso_id, iso_cookie, _iso_csrf) =
+        create_user_with_session(&pool, &cfg, "iso-fmt@example.com", Role::Iso, None).await;
+    let app = build_router(test_state(pool.clone(), cfg));
+
+    let level_c2: Uuid =
+        sqlx::query_scalar("SELECT id FROM classification_levels WHERE code = 'C2'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let doc_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO documents (doc_code, title, doc_type, source_type, classification_level_id, owner_user_id)
+        VALUES ('DOC-FMT-1', 'Richtlinie [Entwurf]', 'policy', 'markdown_editor', $1, $2)
+        RETURNING id
+        "#,
+    )
+    .bind(level_c2)
+    .bind(iso_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        r#"
+        INSERT INTO document_versions (document_id, version_number, status, content_markdown, change_summary, author_id)
+        VALUES ($1, '0.1', 'draft', '## 1. Zweck\n\nInhalt.', 'Erstentwurf', $2)
+        "#,
+    )
+    .bind(doc_id)
+    .bind(iso_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let expected_md = format!(r#"[**`DOC-FMT-1:`** Richtlinie \[Entwurf\]](/documents/{doc_id})"#);
+
+    let view_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(view_resp.status(), StatusCode::OK);
+    let view_html = String::from_utf8(
+        to_bytes(view_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        view_html.contains(r#"data-doc-link-format="[**`{code}:`** {title}]({url})""#),
+        "body muss konfiguriertes data-doc-link-format tragen"
+    );
+    assert!(
+        view_html.contains(&format!(r#"data-copy-markdown="{expected_md}""#)),
+        "Dokumentansicht muss formatierten Copy-Link rendern"
+    );
+
+    let drawer_resp = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/documents/{doc_id}/drawer"))
+                .header(header::COOKIE, &iso_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(drawer_resp.status(), StatusCode::OK);
+    let drawer_html = String::from_utf8(
+        to_bytes(drawer_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        drawer_html.contains(&format!(r#"data-copy-markdown="{expected_md}""#)),
+        "Dokument-Drawer muss formatierten Copy-Link rendern"
+    );
 }

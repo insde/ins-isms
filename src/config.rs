@@ -12,6 +12,7 @@ const DEFAULT_MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 const HARD_MAX_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
 const MIN_SESSION_SECRET_BYTES: usize = 32;
 pub const DEFAULT_BRAND_NAME: &str = "ins-isms";
+pub const DEFAULT_DOC_LINK_FORMAT: &str = "[{code}: {title}]({url})";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Error)]
@@ -79,6 +80,7 @@ pub struct Config {
     pub app_timezone: Tz,
     pub app_brand_name: String,
     pub app_brand_logo_path: Option<PathBuf>,
+    pub app_doc_link_format: String,
     pub database_url: String,
     pub migration_database_url: String,
     pub session_secret: Vec<u8>,
@@ -153,6 +155,8 @@ impl Config {
         let app_brand_name = lookup_trimmed(&lookup, "APP_BRAND_NAME")
             .unwrap_or_else(|| DEFAULT_BRAND_NAME.to_string());
         let app_brand_logo_path = lookup_trimmed(&lookup, "APP_BRAND_LOGO_PATH").map(PathBuf::from);
+        let app_doc_link_format = lookup_trimmed(&lookup, "APP_DOC_LINK_FORMAT")
+            .unwrap_or_else(|| DEFAULT_DOC_LINK_FORMAT.to_string());
 
         let database_url = resolve_secret_required(&lookup, "DATABASE_URL")?;
         let migration_database_url = resolve_secret_optional(&lookup, "MIGRATION_DATABASE_URL")?
@@ -331,6 +335,7 @@ impl Config {
             app_timezone,
             app_brand_name,
             app_brand_logo_path,
+            app_doc_link_format,
             database_url,
             migration_database_url,
             session_secret,
@@ -506,6 +511,30 @@ mod tests {
         assert_eq!(
             cfg_custom.app_brand_logo_path,
             Some(PathBuf::from("./data/logo.svg"))
+        );
+    }
+
+    #[test]
+    fn doc_link_format_defaults_customizes_and_falls_back_on_empty() {
+        let mut env = base_prod_env();
+        let cfg_default =
+            Config::from_lookup(|k| env.get(k).cloned()).expect("default doc link format");
+        assert_eq!(cfg_default.app_doc_link_format, "[{code}: {title}]({url})");
+
+        env.insert("APP_DOC_LINK_FORMAT", "   \t ".to_string());
+        let cfg_empty =
+            Config::from_lookup(|k| env.get(k).cloned()).expect("empty doc link format");
+        assert_eq!(cfg_empty.app_doc_link_format, "[{code}: {title}]({url})");
+
+        env.insert(
+            "APP_DOC_LINK_FORMAT",
+            "  [**`{code}:`** {title}]({url})  ".to_string(),
+        );
+        let cfg_custom =
+            Config::from_lookup(|k| env.get(k).cloned()).expect("custom doc link format");
+        assert_eq!(
+            cfg_custom.app_doc_link_format,
+            "[**`{code}:`** {title}]({url})"
         );
     }
 }
