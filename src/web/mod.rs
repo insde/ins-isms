@@ -147,7 +147,6 @@ fn escape_markdown_link_text(text: &str) -> String {
     text.replace('[', "\\[").replace(']', "\\]")
 }
 
-
 pub fn format_doc_markdown_link(
     template: &str,
     code: Option<&str>,
