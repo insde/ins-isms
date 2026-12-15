@@ -35,6 +35,7 @@ fn base_config(seed_starter_content: bool, pdf_template_dir: Option<PathBuf>) ->
         app_timezone: Berlin,
         app_brand_name: "ins-isms".to_string(),
         app_brand_logo_path: None,
+        app_doc_link_format: ins_isms::config::DEFAULT_DOC_LINK_FORMAT.to_string(),
         database_url: "postgres://unused".to_string(),
         migration_database_url: "postgres://unused".to_string(),
         session_secret: b"0123456789abcdef0123456789abcdef".to_vec(),

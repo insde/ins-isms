@@ -24,7 +24,8 @@ use crate::{
     markdown::{is_valid_anchor_id, render_markdown_safe},
     state::AppState,
     web::{
-        ShellContext, diff::render_side_by_side_diff, hx_redirect_or_303, render_page, with_toast,
+        ShellContext, diff::render_side_by_side_diff, format_doc_markdown_link, hx_redirect_or_303,
+        render_page, with_toast,
     },
 };
 
@@ -68,6 +69,7 @@ struct DocumentViewTemplate {
     doc_id: Uuid,
     doc_code: String,
     title: String,
+    copy_markdown_link: String,
     doc_type_label: &'static str,
     doc_type_badge_css: &'static str,
     source_type_label: &'static str,
@@ -334,6 +336,12 @@ pub async fn view_document_handler(
     let selected_approved_at: Option<DateTime<Utc>> = selected_row.get("approved_at");
     let doc_code: String = doc_row.get("doc_code");
     let title: String = doc_row.get("title");
+    let copy_markdown_link = format_doc_markdown_link(
+        &state.config.app_doc_link_format,
+        Some(&doc_code),
+        &title,
+        &format!("/documents/{doc_id}"),
+    );
 
     let shell = ShellContext::from_user(
         &user,
@@ -350,6 +358,7 @@ pub async fn view_document_handler(
             doc_id,
             doc_code,
             title,
+            copy_markdown_link,
             doc_type_label: doc_type.label(),
             doc_type_badge_css: doc_type.badge_class(),
             source_type_label: source_type.label(),

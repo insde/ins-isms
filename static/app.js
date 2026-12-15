@@ -67,8 +67,26 @@
     }, 1800);
   };
 
+  const DEFAULT_DOC_LINK_FORMAT = "[{code}: {title}]({url})";
+
   const escapeMarkdownLinkText = (text) =>
     text.replace(/\[/g, "\\[").replace(/\]/g, "\\]");
+
+  const formatDocMarkdownLink = (template, code, title, url) => {
+    const escapedTitle = escapeMarkdownLinkText(title || "");
+    const trimmedCode = (code || "").trim();
+    if (!trimmedCode) {
+      return `[${escapedTitle}](${url})`;
+    }
+    const escapedCode = escapeMarkdownLinkText(trimmedCode);
+    const effectiveTemplate =
+      template && template.trim() ? template : DEFAULT_DOC_LINK_FORMAT;
+    return effectiveTemplate.replace(/\{(code|title|url)\}/g, (_, key) => {
+      if (key === "code") return escapedCode;
+      if (key === "title") return escapedTitle;
+      return url;
+    });
+  };
 
   const resolveHeadingAnchorId = (heading) => {
     if (heading.id) return heading.id;
@@ -90,6 +108,8 @@
 
   const enhanceMarkdownHeadingAnchors = (root = document) => {
     const articles = root.querySelectorAll?.(".markdown-body[data-doc-url]") || [];
+    const docLinkFormat =
+      document.body?.getAttribute("data-doc-link-format") || DEFAULT_DOC_LINK_FORMAT;
     for (const article of articles) {
       const docUrl = article.getAttribute("data-doc-url") || "";
       const docCode = (article.getAttribute("data-doc-code") || "").trim();
@@ -104,8 +124,12 @@
         const titleText = (heading.textContent || "").replace(/\s+/g, " ").trim();
         if (!titleText) continue;
 
-        const label = docCode ? `${docCode} · ${titleText}` : titleText;
-        const mdLink = `[${escapeMarkdownLinkText(label)}](${docUrl}#${anchorId})`;
+        const mdLink = formatDocMarkdownLink(
+          docLinkFormat,
+          docCode,
+          titleText,
+          `${docUrl}#${anchorId}`
+        );
 
         heading.classList.add("has-anchor-copy");
         const btn = document.createElement("button");

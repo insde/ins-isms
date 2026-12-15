@@ -24,7 +24,10 @@ use crate::{
     },
     error::AppError,
     state::AppState,
-    web::{ShellContext, hx_redirect_or_303, render_page, render_template, with_toast},
+    web::{
+        ShellContext, format_doc_markdown_link, hx_redirect_or_303, render_page, render_template,
+        with_toast,
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -85,6 +88,7 @@ struct DocumentDrawerTemplate {
     can_edit: bool,
     latest_version_id: Uuid,
     latest_status_str: &'static str,
+    copy_markdown_link: String,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -484,12 +488,20 @@ pub async fn document_drawer_handler(
         (active_version_id, version_status.as_str())
     };
 
+    let copy_markdown_link = format_doc_markdown_link(
+        &state.config.app_doc_link_format,
+        Some(&doc.doc_code),
+        &doc.title,
+        &format!("/documents/{}", doc.id),
+    );
+
     render_template(&DocumentDrawerTemplate {
         doc,
         full_sha256,
         can_edit,
         latest_version_id,
         latest_status_str,
+        copy_markdown_link,
     })
 }
 

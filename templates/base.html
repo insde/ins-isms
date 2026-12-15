@@ -9,7 +9,7 @@
   <script src="/static/app.js" defer></script>
   <script src="/static/markdown_editor.js" defer></script>
 </head>
-<body hx-headers='{"X-CSRF-Token":"{{ csrf_token }}"}'>
+<body hx-headers='{"X-CSRF-Token":"{{ csrf_token }}"}' data-doc-link-format="{{ doc_link_format }}">
 <div class="app-shell">
   <aside class="sidebar" aria-label="Hauptnavigation">
     <div class="brand">
